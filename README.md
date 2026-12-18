@@ -305,11 +305,13 @@ O webhook recebe eventos da Evolution API 2.3.7 por POST /webhooks/evolution com
 
 - Sessões: startConversation, listActiveConversations, endConversation.
 - Recebimento: getPendingMessages, getConversationHistory, acknowledgeMessages, getMessageStatus, getMessageMedia.
-- Conversa: sendTextMessage (incluindo emojis), replyToMessage, sendReaction, removeReaction, sendPresence, markMessageAsRead, markChatUnread, archiveChat, editMessage, deleteMessageForEveryone.
+- Conversa: sendTextMessage (incluindo emojis), replyToMessage, sendReaction, removeReaction, sendPresence, markMessageAsRead, markChatUnread, archiveChat, editMessage, deleteMessageForEveryone, blockContact, unblockContact.
 - Mídias e interações: sendMedia, sendAudio, sendSticker, sendLocation, sendContact, sendPoll, sendList, checkWhatsAppNumber, getContactProfile.
 - Diagnóstico: getApiStatus, getInstanceStatus.
 
-Somente mensagens próprias e registradas na sessão podem ser editadas/excluídas. Não são expostas operações de administração, grupos, status públicos, consultas globais ou mensagens de visualização única. A expiração/encerramento remove o histórico e a fila locais (até 500 mensagens por sessão), não apaga o histórico no WhatsApp/Evolution API. Ações já enviadas não podem ser canceladas pela expiração.
+O bloqueio e desbloqueio de contatos exigem sessão ativa e a declaração de autorização expressa do proprietário, inclusive por política prévia aplicável ao caso (ownerAuthorized: true). O MCP não verifica independentemente a autoria da ordem. Bloquear é uma ação duradoura no WhatsApp, distinta de fechar uma sessão; o encerramento da sessão não desfaz o bloqueio.
+
+As respostas citadas usam a chave completa da mensagem original. Confira `quoteConfirmed`: true indica que a Evolution retornou o contexto da citação; false indica que o texto pode ter sido enviado como mensagem comum. Não reenvie automaticamente. Para mídias, a Evolution precisa ter disponível a mensagem original. Somente mensagens próprias e registradas na sessão podem ser editadas/excluídas. Não são expostas operações de administração, grupos, status públicos, consultas globais ou mensagens de visualização única. A expiração/encerramento remove o histórico e a fila locais (até 500 mensagens por sessão), não apaga o histórico no WhatsApp/Evolution API. Ações já enviadas não podem ser canceladas pela expiração.
 
 Mídia por HTTPS público ou base64 até 2 MB; leitura até 2 MB, dependente da disponibilidade na Evolution e renderização pelo cliente MCP. Configure MCP_ALLOWED_MEDIA_HOSTS e restrições de rede/egress da Evolution se for necessário restringir URLs; a validação de hostname do MCP não garante o destino real após DNS/redirecionamentos. Recursos de enquete, lista, edição, reação e status dependem do motor e do WhatsApp; eventos de entrega/leitura são apresentados quando recebidos, não garantidos.
 
