@@ -40,3 +40,8 @@ test-results/
 # Outros
 .cache/
 .tmp/
+
+# SQLite: dados privados das sessões
+data/
+*.sqlite
+*.sqlite-*

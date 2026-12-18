@@ -66,6 +66,8 @@ const cases = [
   ["checkWhatsAppNumber", [{phone:number}], "POST", "chat/whatsappNumbers",{numbers:[number]}, {}, [{number,jid:remoteJid,exists:true}], {numbers:[{number,jid:remoteJid,exists:true}]}],
   ["markMessageAsRead", [key], "POST", "chat/markMessageAsRead",{readMessages:[key]}],
   ["archiveChat", [number,false], "POST", "chat/archiveChat",{chat:remoteJid,archive:false}],
+  ["markChatUnread", [key,123], "POST", "chat/markChatUnread",{lastMessage:{key,messageTimestamp:123}}],
+  ["getMedia", [key], "POST", "chat/getBase64FromMediaMessage",{message:{key},convertToMp4:false}],
   ["deleteMessageForEveryone", [key], "DELETE", "chat/deleteMessageForEveryone",key],
   ["sendPresence", ["composing",remoteJid,100], "POST", "chat/sendPresence",{number:remoteJid,presence:"composing",delay:100}],
   ["fetchProfilePictureUrl", [number], "POST", "chat/fetchProfilePictureUrl",{number}],

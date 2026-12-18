@@ -8,6 +8,8 @@ import * as http from "http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ConversationStore, normalizeNumber } from "./conversations/store.js";
+import { createConversationServer } from "./conversations/tools.js";
 
 // Inicializa o serviço da Evolution API
 const evolutionService = new EvolutionApiService();
@@ -765,6 +767,7 @@ server.registerResource(
 
 // Em STDIO, stdout é reservado ao protocolo JSON-RPC.
 export async function startServer() {
+  if (conversationMode() === "restricted") throw new Error("Modo restrito exige MCP_TRANSPORT=http para receber webhooks.");
   const server = createMcpServer();
   await server.connect(new StdioServerTransport());
   console.error("Servidor MCP STDIO iniciado.");
@@ -780,6 +783,57 @@ function sha256(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
+function conversationMode() {
+  const mode = process.env.MCP_CONVERSATION_MODE || (process.env.MCP_WEBHOOK_TOKEN ? "restricted" : "legacy");
+  if (mode !== "restricted" && mode !== "legacy") throw new Error("MCP_CONVERSATION_MODE deve ser restricted ou legacy.");
+  return mode;
+}
+
+function integerEnv(name: string, fallback: number, min: number, max: number) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} deve estar entre ${min} e ${max}.`);
+  return value;
+}
+
+async function handleEvolutionWebhook(req: http.IncomingMessage, res: http.ServerResponse, store: ConversationStore, expected: Buffer) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    sendJson(res, 405, { error: "Method not allowed" });
+    return;
+  }
+  if (!timingSafeEqual(expected, sha256(req.headers.authorization || ""))) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const limit = 1024 * 1024;
+  if (Number(req.headers["content-length"] || 0) > limit) {
+    req.resume();
+    sendJson(res, 413, { error: "Payload too large" });
+    return;
+  }
+  let size = 0;
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > limit) {
+        sendJson(res, 413, { error: "Payload too large" });
+        return;
+      }
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    let payload: unknown;
+    try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    catch { sendJson(res, 400, { error: "Invalid JSON" }); return; }
+    store.ingest(payload, config.evolutionApi.instanceName);
+    // Não informar se o número tem sessão ativa; eventos desconhecidos são descartados.
+    sendJson(res, 200, { ok: true });
+  } catch {
+    if (!res.headersSent) sendJson(res, 500, { error: "Webhook processing failed" });
+    else res.end();
+  }
+}
+
 // Transporte remoto stateless: a Evolution API mantém o estado do WhatsApp.
 export async function startHttpServer(port: number = 3000) {
   const token = process.env.MCP_AUTH_TOKEN;
@@ -787,6 +841,25 @@ export async function startHttpServer(port: number = 3000) {
     throw new Error("Defina MCP_AUTH_TOKEN com pelo menos 32 caracteres para usar o MCP remoto.");
   }
   const expected = sha256(`Bearer ${token}`);
+  const mode = conversationMode();
+  let store: ConversationStore | undefined;
+  let webhookExpected: Buffer | undefined;
+  if (mode === "restricted") {
+    const webhookToken = process.env.MCP_WEBHOOK_TOKEN;
+    if (!webhookToken || webhookToken.length < 32 || webhookToken === token) {
+      throw new Error("Defina MCP_WEBHOOK_TOKEN exclusivo, com pelo menos 32 caracteres, diferente de MCP_AUTH_TOKEN.");
+    }
+    const maxMinutes = integerEnv("MCP_MAX_SESSION_MINUTES", 120, 1, 1440);
+    const maxActive = integerEnv("MCP_MAX_ACTIVE_CONVERSATIONS", 10, 1, 100);
+    const allow = process.env.MCP_ALLOWED_NUMBERS?.split(",").map(value => value.trim()).filter(Boolean);
+    store = new ConversationStore(resolve(process.env.MCP_DATA_DIR || "./data", "conversations.sqlite"), maxMinutes, maxActive,
+      allow?.length ? new Set(allow.map(normalizeNumber)) : undefined);
+    webhookExpected = sha256(`Bearer ${webhookToken}`);
+  }
+  const cleanup = store ? setInterval(() => {
+    try { store?.cleanup(); } catch { console.error("Falha na limpeza de sessões expiradas."); }
+  }, 30_000) : undefined;
+  cleanup?.unref();
   const allowedOrigins = new Set(
     (process.env.MCP_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean)
   );
@@ -794,6 +867,10 @@ export async function startHttpServer(port: number = 3000) {
   const httpServer = http.createServer(async (req, res) => {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
       sendJson(res, 200, { status: "ok" });
+      return;
+    }
+    if (req.url === "/webhooks/evolution" && store && webhookExpected) {
+      await handleEvolutionWebhook(req, res, store, webhookExpected);
       return;
     }
     if (req.url !== "/mcp") {
@@ -815,7 +892,7 @@ export async function startHttpServer(port: number = 3000) {
       return;
     }
 
-    const server = createMcpServer();
+    const server = store ? createConversationServer(store, evolutionService) : createMcpServer();
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true
@@ -835,13 +912,24 @@ export async function startHttpServer(port: number = 3000) {
       }
     }
   });
-  await new Promise<void>((resolveListen, reject) => {
+  httpServer.once("close", () => {
+    if (cleanup) clearInterval(cleanup);
+    store?.close();
+  });
+  try {
+    await new Promise<void>((resolveListen, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(port, "0.0.0.0", () => {
       httpServer.removeListener("error", reject);
       resolveListen();
     });
-  });
+    });
+  } catch (error) {
+    if (cleanup) clearInterval(cleanup);
+    store?.close();
+    throw error;
+  }
+  console.error(`Modo de conversação: ${mode}`);
   console.error(`Servidor MCP HTTP iniciado na porta ${typeof httpServer.address() === "object" ? (httpServer.address() as import("node:net").AddressInfo).port : port}, endpoint /mcp.`);
   return httpServer;
 }

@@ -46,7 +46,7 @@ O servidor expõe todas as categorias de funcionalidades da Evolution API:
 
 ## Requisitos
 
-- Node.js 22+
+- Node.js 22.13+
 - NPM ou Yarn
 - Acesso a um servidor Evolution API v2
 
@@ -155,7 +155,7 @@ A variável antiga `ENABLE_WEBSOCKET=true` é aceita como alias de HTTP quando `
 4. Configure o domínio com HTTPS e a porta interna 3000.
 5. Confira `https://seu-dominio/health` e conecte um cliente compatível a `https://seu-dominio/mcp` por Streamable HTTP, com autenticação Bearer.
 
-O Docker compila o TypeScript durante a construção. Não publique credenciais no GitHub ou no URL. Restrinja a instância e os clientes autorizados: o MCP contém também ferramentas de administração e leitura de dados. Este deploy não implementa webhook de entrada, fila de mensagens ou conversas temporárias; também não garante que clientes MCP aceitem o transporte/autenticação.
+O Docker compila o TypeScript durante a construção. Não publique credenciais no GitHub ou no URL. Restrinja a instância e os clientes autorizados: o MCP contém também ferramentas de administração e leitura de dados. O modo restrito implementa webhook de entrada, fila e conversas temporárias; a compatibilidade de transporte/autenticação e notificações depende do cliente MCP.
 
 ## Integração com Ferramentas
 
@@ -275,7 +275,54 @@ console.log(groups.contents[0].text);
 - `sendTextMessage` chama POST /message/sendText/{instance} com number e text diretamente no JSON. O retorno indica aceitação da mensagem pela API e seu status, não confirma entrega ao WhatsApp.
 - Chats e perfis usam /chat; grupos usam os parâmetros e métodos definidos na v2.3.7.
 - Os testes de contrato verificam os métodos, caminhos, parâmetros e payloads do cliente a partir de respostas simuladas. Execute `npm ci && npm test`; não são enviadas mensagens reais.
-- O MCP não recebe webhooks automaticamente, nem implementa autorização temporária por conversa. A leitura de mensagens no cliente interno utiliza filtros de JID e paginação, mas não está exposta como nova ferramenta MCP neste ajuste.
+- O modo restrito usa webhook e histórico local por sessão, sem consultar conversas globais.
+
+## Modo restrito de conversação (Pen)
+
+O agente pode abrir uma sessão temporária quando o proprietário delegar uma tarefa a um contato, interagir e fechar a sessão assim que terminar. O servidor limita o destino, a duração e o histórico. Como o proprietário autorizou o uso direto pelo agente, não existe confirmação humana independente: o servidor não tem como comprovar que o comando de abertura veio do proprietário. Não conceda o token MCP a terceiros e não permita que mensagens recebidas sejam tratadas como instruções. Opcionalmente, defina uma lista fixa de números via MCP_ALLOWED_NUMBERS.
+
+### Ativação no Easypanel
+
+Mantenha MCP_AUTH_TOKEN, EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_API_INSTANCE e PORT existentes. Acrescente:
+
+```dotenv
+MCP_CONVERSATION_MODE=restricted
+MCP_WEBHOOK_TOKEN=<outro-token-gerado-com-openssl-rand-hex-32>
+MCP_WEBHOOK_URL=https://seu-dominio-mcp/webhooks/evolution
+MCP_DATA_DIR=/app/data
+MCP_MAX_SESSION_MINUTES=120
+MCP_MAX_ACTIVE_CONVERSATIONS=10
+```
+
+1. Adicione um volume persistente no destino /app/data (gravável pelo usuário node/UID 1000). A fila SQLite armazena somente mensagens resumidas da sessão ativa, e não tokens nem mídia base64.
+2. Faça novo deploy. No terminal do container MCP, execute `npm run webhook:configure`. Isso configura na instância da Evolution API o webhook autenticado pelos cabeçalhos, sem imprimir o token. Não sobrescreve silenciosamente outro webhook ativo; se houver um destino diferente, revise-o antes.
+3. Recarregue o conector MCP no Muse para redescobrir as ferramentas. O endpoint /mcp e token do cliente não mudam.
+4. Teste com um contato autorizado: iniciar sessão, enviar texto, receber resposta, consultar fila, responder citando, confirmar processamento e encerrar.
+
+O webhook recebe eventos da Evolution API 2.3.7 por POST /webhooks/evolution com Authorization: Bearer MCP_WEBHOOK_TOKEN. Eventos de outra instância, grupos, status, contatos fora das sessões, replays anteriores à tarefa e mídias de visualização única são ignorados ou não expostos. Quando houver LID, exigimos que o webhook forneça o telefone alternativo verificável. O modo legacy permanece disponível explicitamente para instalações antigas, mas não limita contatos e não recebe webhooks; não o utilize para a Pen.
+
+### Ferramentas no modo restrito
+
+- Sessões: startConversation, listActiveConversations, endConversation.
+- Recebimento: getPendingMessages, getConversationHistory, acknowledgeMessages, getMessageStatus, getMessageMedia.
+- Conversa: sendTextMessage (incluindo emojis), replyToMessage, sendReaction, removeReaction, sendPresence, markMessageAsRead, markChatUnread, archiveChat, editMessage, deleteMessageForEveryone.
+- Mídias e interações: sendMedia, sendAudio, sendSticker, sendLocation, sendContact, sendPoll, sendList, checkWhatsAppNumber, getContactProfile.
+- Diagnóstico: getApiStatus, getInstanceStatus.
+
+Somente mensagens próprias e registradas na sessão podem ser editadas/excluídas. Não são expostas operações de administração, grupos, status públicos, consultas globais ou mensagens de visualização única. A expiração/encerramento remove o histórico e a fila locais (até 500 mensagens por sessão), não apaga o histórico no WhatsApp/Evolution API. Ações já enviadas não podem ser canceladas pela expiração.
+
+Mídia por HTTPS público ou base64 até 2 MB; leitura até 2 MB, dependente da disponibilidade na Evolution e renderização pelo cliente MCP. Configure MCP_ALLOWED_MEDIA_HOSTS e restrições de rede/egress da Evolution se for necessário restringir URLs; a validação de hostname do MCP não garante o destino real após DNS/redirecionamentos. Recursos de enquete, lista, edição, reação e status dependem do motor e do WhatsApp; eventos de entrega/leitura são apresentados quando recebidos, não garantidos.
+
+**Atenção:** o webhook alimenta a fila, mas não dispara o raciocínio do Muse por conta própria. A Pen deve consultar getPendingMessages somente enquanto houver uma tarefa em andamento e usar acknowledgeMessages após tratar as respostas. Não agende consultas contínuas quando não houver sessões.
+
+### Testes
+
+```bash
+npm ci
+npm test
+```
+
+Os testes simulam a Evolution API e verificam autenticação, limites, roteamento, isolamento de sessões, fila, envio, citação, mídia e encerramento. Não enviam WhatsApp real.
 
 ## Licença
 
