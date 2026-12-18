@@ -76,6 +76,8 @@ function decode(row: Row): StoredMessage {
 
 export class ConversationStore {
   private readonly db: DatabaseSync;
+  // No máximo uma espera em memória por sessão; não há polling ao banco ou à Evolution.
+  private readonly waiters = new Map<string, (reason: "pending" | "session_ended" | "store_closed") => void>();
   constructor(path: string, private readonly maxMinutes = 120, private readonly maxActive = 10, private readonly allowedNumbers?: Set<string>) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
@@ -102,8 +104,14 @@ export class ConversationStore {
     if (!columns.has("sent_by_mcp")) this.db.exec("ALTER TABLE messages ADD COLUMN sent_by_mcp INTEGER NOT NULL DEFAULT 0");
     this.cleanup();
   }
-  close() { this.db.close(); }
-  cleanup(now = Date.now()) { this.db.prepare("DELETE FROM conversations WHERE expires_at <= ?").run(now); }
+  close() {
+    for (const wake of this.waiters.values()) wake("store_closed");
+    this.db.close();
+  }
+  cleanup(now = Date.now()) {
+    const expired = this.db.prepare("DELETE FROM conversations WHERE expires_at <= ? RETURNING id").all(now) as Row[];
+    for (const row of expired) this.waiters.get(row.id)?.("session_ended");
+  }
 
   private rowToSession(row: Row): Session {
     return { id: row.id, number: row.number, goal: row.goal, startedAt: row.started_at, expiresAt: row.expires_at };
@@ -140,6 +148,7 @@ export class ConversationStore {
   end(number: string) {
     const session = this.active(number);
     this.db.prepare("DELETE FROM conversations WHERE id = ?").run(session.id);
+    this.waiters.get(session.id)?.("session_ended");
     return { number: session.number, closed: true };
   }
   getMessage(number: string, id: string, fromMe?: boolean) {
@@ -157,6 +166,60 @@ export class ConversationStore {
       : "SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?";
     const rows = this.db.prepare(sql).all(session.id, n) as Row[];
     return { session, messages: (pendingOnly ? rows : rows.reverse()).map(decode) };
+  }
+  async waitForPendingMessages(number: string, timeoutSeconds = 30, limit = 30, signal?: AbortSignal) {
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 60)
+      throw new Error("timeoutSeconds deve estar entre 1 e 60.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("limit deve estar entre 1 e 100.");
+    if (signal?.aborted) throw new Error("Espera cancelada.");
+    const initial = this.history(number, limit, true);
+    const {session} = initial;
+    if (this.waiters.has(session.id)) throw new Error("Já existe uma espera em andamento para esta sessão.");
+    if (initial.messages.length) return {...initial, status:"messages" as const, timedOut:false};
+
+    type Result =
+      | {status:"messages" | "timeout"; timedOut:boolean; session:Session; messages:StoredMessage[]}
+      | {status:"session_ended"; timedOut:false; sessionId:string; messages:StoredMessage[]};
+    return new Promise<Result>((resolve, reject) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const release = () => {
+        if (done) return false;
+        done = true;
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        this.waiters.delete(session.id);
+        return true;
+      };
+      const finish = (result: Result) => { if (release()) resolve(result); };
+      const fail = (error: unknown) => { if (release()) reject(error); };
+      const abort = () => fail(new Error("Espera cancelada."));
+      const ended = () => finish({status:"session_ended", timedOut:false, sessionId:session.id, messages:[]});
+      const check = (atTimeout = false) => {
+        if (done) return;
+        try {
+          // Nunca atravessar o encerramento/expiração e a reabertura da conversa.
+          const latest = this.history(session.number, limit, true);
+          if (latest.session.id !== session.id) return ended();
+          if (latest.messages.length) return finish({...latest, status:"messages", timedOut:false});
+          if (atTimeout) finish({...latest, status:"timeout", timedOut:true});
+        } catch (error) {
+          if (error instanceof Error && error.message.includes("Contato sem sessão ativa")) ended();
+          else fail(error);
+        }
+      };
+      this.waiters.set(session.id, reason => {
+        if (reason === "session_ended") ended();
+        else if (reason === "store_closed") fail(new Error("Servidor encerrado."));
+        else check();
+      });
+      signal?.addEventListener("abort", abort, {once:true});
+      if (signal?.aborted) return abort();
+      // O timer também garante retorno na expiração, sem depender da limpeza periódica.
+      timer = setTimeout(() => check(true), Math.max(0, Math.min(timeoutSeconds * 1000, session.expiresAt - Date.now())));
+      // Tudo acima ocorre sem await, de forma atômica no event loop com os webhooks.
+    });
   }
   acknowledge(number: string, ids: string[]) {
     const session = this.active(number);
@@ -216,6 +279,7 @@ export class ConversationStore {
     if (Number(result.changes)) {
       this.db.prepare(`DELETE FROM messages WHERE session_id = ? AND rowid NOT IN
         (SELECT rowid FROM messages WHERE session_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?)`).run(session.id, session.id, MAX_MESSAGES);
+      if (!key.fromMe) this.waiters.get(session.id)?.("pending");
     }
     return Boolean(result.changes);
   }
@@ -232,16 +296,20 @@ export class ConversationStore {
       message = this.getMessage(number, rawKey.id, rawKey.fromMe);
     } catch { return false; }
     if (event === "MESSAGES_DELETE") {
-      return Boolean(this.db.prepare("UPDATE messages SET kind = 'deleted', text = '', media_json = NULL, status = 'DELETED', acknowledged = from_me WHERE session_id = ? AND id = ? AND from_me = ? AND kind <> 'deleted'")
+      const changed = Boolean(this.db.prepare("UPDATE messages SET kind = 'deleted', text = '', media_json = NULL, status = 'DELETED', acknowledged = from_me WHERE session_id = ? AND id = ? AND from_me = ? AND kind <> 'deleted'")
         .run(session.id, message.id, Number(message.fromMe)).changes);
+      if (changed && !message.fromMe) this.waiters.get(session.id)?.("pending");
+      return changed;
     }
     if (event === "MESSAGES_EDITED" || event === "SEND_MESSAGE_UPDATE") {
       const edited = obj(record.editedMessage);
       if (!edited) return false;
       const content = messageContent({ message: edited });
       if (message.kind === "deleted" || !["conversation","extendedTextMessage","imageMessage","videoMessage","documentMessage"].includes(content.kind)) return false;
-      return Boolean(this.db.prepare("UPDATE messages SET text = ?, acknowledged = from_me WHERE session_id = ? AND id = ? AND from_me = ? AND text <> ?")
+      const changed = Boolean(this.db.prepare("UPDATE messages SET text = ?, acknowledged = from_me WHERE session_id = ? AND id = ? AND from_me = ? AND text <> ?")
         .run(content.text,session.id,message.id,Number(message.fromMe),content.text).changes);
+      if (changed && !message.fromMe) this.waiters.get(session.id)?.("pending");
+      return changed;
     }
     const receipt = str(record.status, 30);
     const ranks: Record<string,number> = {ERROR:0,PENDING:1,SERVER_ACK:2,DELIVERY_ACK:3,READ:4,PLAYED:5};

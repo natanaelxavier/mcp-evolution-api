@@ -304,7 +304,7 @@ O webhook recebe eventos da Evolution API 2.3.7 por POST /webhooks/evolution com
 ### Ferramentas no modo restrito
 
 - Sessões: startConversation, listActiveConversations, endConversation.
-- Recebimento: getPendingMessages, getConversationHistory, acknowledgeMessages, getMessageStatus, getMessageMedia.
+- Recebimento: getPendingMessages, waitForPendingMessages, getConversationHistory, acknowledgeMessages, getMessageStatus, getMessageMedia.
 - Conversa: sendTextMessage (incluindo emojis), replyToMessage, sendReaction, removeReaction, sendPresence, markMessageAsRead, markChatUnread, archiveChat, editMessage, deleteMessageForEveryone, blockContact, unblockContact.
 - Mídias e interações: sendMedia, sendAudio, sendSticker, sendLocation, sendContact, sendPoll, sendList, checkWhatsAppNumber, getContactProfile.
 - Diagnóstico: getApiStatus, getInstanceStatus.
@@ -315,7 +315,18 @@ As respostas citadas usam a chave completa da mensagem original. Confira `quoteC
 
 Mídia por HTTPS público ou base64 até 2 MB; leitura até 2 MB, dependente da disponibilidade na Evolution e renderização pelo cliente MCP. Configure MCP_ALLOWED_MEDIA_HOSTS e restrições de rede/egress da Evolution se for necessário restringir URLs; a validação de hostname do MCP não garante o destino real após DNS/redirecionamentos. Recursos de enquete, lista, edição, reação e status dependem do motor e do WhatsApp; eventos de entrega/leitura são apresentados quando recebidos, não garantidos.
 
-**Atenção:** o webhook alimenta a fila, mas não dispara o raciocínio do Muse por conta própria. A Pen deve consultar getPendingMessages somente enquanto houver uma tarefa em andamento e usar acknowledgeMessages após tratar as respostas. Não agende consultas contínuas quando não houver sessões.
+### Espera inteligente de mensagens
+
+`waitForPendingMessages(number, timeoutSeconds=30, limit=30)` espera de 1 a 60 segundos por mensagens pendentes de uma sessão ativa. Retorna imediatamente se houver mensagens na fila ou quando o webhook registrar novas mensagens recebidas (inclusive edições/exclusões pendentes). Não faz consultas à Evolution enquanto espera, não consome a fila e limita a uma espera simultânea por sessão.
+
+- `status: "messages"`: mensagens disponíveis; processe e use acknowledgeMessages.
+- `status: "timeout"`: nada recebido no prazo; sessão continua ativa.
+- `status: "session_ended"`: sessão encerrada/expirada; pare de consultar e não reabra sem instrução.
+- Desconexão/cancelamento libera a espera. Uma nova sessão do mesmo contato não herda a espera anterior.
+
+Comece com 30s, pois timeouts do cliente MCP, proxy e rede podem ser inferiores a 60s. O timeout da ferramenta não configura o tempo limite do Muse. O resultado pode repetir mensagens ainda não reconhecidas, assim como getPendingMessages.
+
+**Atenção:** o webhook alimenta a fila, mas não dispara o raciocínio do Muse por conta própria. Use getPendingMessages para consultas rápidas no agendador, ou waitForPendingMessages durante uma tarefa ativa se o cliente suportar a espera. Não agende consultas contínuas quando não houver sessões. Nenhuma alteração no webhook nem nas variáveis de ambiente é necessária para a nova ferramenta.
 
 ### Testes
 

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ConversationStore } from "../dist/conversations/store.js";
@@ -100,7 +101,7 @@ async function post(payload,token=WEBHOOK) {
 test("modo restrito não expõe recursos amplos, grupos ou administração; bloqueia envio sem sessão",async()=>{
   const list = await client.listTools();
   const names = list.tools.map(t=>t.name);
-  for (const name of ["startConversation","getPendingMessages","replyToMessage","sendReaction","getMessageMedia","blockContact","unblockContact"]) assert.ok(names.includes(name));
+  for (const name of ["startConversation","getPendingMessages","waitForPendingMessages","replyToMessage","sendReaction","getMessageMedia","blockContact","unblockContact"]) assert.ok(names.includes(name));
   for (const name of ["logoutInstance","restartInstance","createGroup","setPresence","updateProfileName"]) assert.ok(!names.includes(name));
   assert.equal((await client.listResources().catch(()=>({resources:[]}))).resources.length,0);
   await blocked("sendTextMessage",{number:owner,text:"Oi"});
@@ -114,6 +115,7 @@ test("modo restrito não expõe recursos amplos, grupos ou administração; bloq
     ["sendList",{number:owner,title:"Lista",description:"Teste",buttonText:"Abrir",sections:[{title:"A",rows:[{id:"a",title:"A"}]}]}],
     ["sendPresence",{number:owner,presence:"composing"}],
     ["archiveChat",{number:owner}],
+    ["waitForPendingMessages",{number:owner,timeoutSeconds:60}],
     ["blockContact",{number:owner,ownerAuthorized:true}],
     ["unblockContact",{number:owner,ownerAuthorized:true}],
     ["getContactProfile",{number:owner}],
@@ -269,6 +271,116 @@ test("encerramento apaga fila e bloqueia todas as ações; novas sessões não h
   await blocked("sendReaction",{number:owner,messageId:"in-1",emoji:"😊"});
   await ok("startConversation",{number:owner,goal:"Nova tarefa",durationMinutes:10});
   assert.equal((await ok("getConversationHistory",{number:owner})).messages.length,0);
+});
+
+test("long-poll HTTP retorna após webhook autorizado, sem consultar Evolution e sem consumir fila",async()=>{
+  await blocked("waitForPendingMessages",{number:owner,timeoutSeconds:61});
+  await blocked("waitForPendingMessages",{number:owner,timeoutSeconds:0});
+  await blocked("waitForPendingMessages",{number:outside,timeoutSeconds:1});
+  const before = calls.length;
+  let returned = false;
+  const waiting = ok("waitForPendingMessages",{number:owner,timeoutSeconds:5,limit:1}).then(value=>{returned=true;return value;});
+  await delay(80);
+  await post(event(owner,"bad-token","não guardar"),TOKEN);
+  await post(event(outside,"other","não guardar"));
+  await post(event(another,"other-known","outra sessão"));
+  await post(event(owner,"outgoing","mensagem própria",{fromMe:true,eventName:"send.message"}));
+  assert.equal(returned,false);
+  await post(event(owner,"wait-in","Resposta por webhook"));
+  const result = await waiting;
+  assert.equal(result.status,"messages");
+  assert.equal(result.timedOut,false);
+  assert.deepEqual(result.messages.map(m=>m.id),["wait-in"]);
+  assert.equal(calls.length,before);
+  const immediate = await ok("waitForPendingMessages",{number:owner,timeoutSeconds:5});
+  assert.equal(immediate.status,"messages");
+  assert.deepEqual(immediate.messages.map(m=>m.id),["wait-in"]);
+  await ok("acknowledgeMessages",{number:owner,messageIds:["wait-in"]});
+  assert.deepEqual((await ok("getPendingMessages",{number:owner})).messages,[]);
+  const timeout = await ok("waitForPendingMessages",{number:owner,timeoutSeconds:1});
+  assert.equal(timeout.status,"timeout");
+  assert.equal(timeout.timedOut,true);
+  assert.deepEqual(timeout.messages,[]);
+});
+
+test("long-poll não atravessa fechamento/reabertura da sessão e mantém servidor disponível",async()=>{
+  const waiting = ok("waitForPendingMessages",{number:owner,timeoutSeconds:5});
+  await delay(80);
+  // A mesma sessão não acumula requisições longas paralelas.
+  const duplicate = await blocked("waitForPendingMessages",{number:owner,timeoutSeconds:1});
+  assert.match(duplicate.content[0].text,/Já existe uma espera/);
+  await ok("endConversation",{number:owner});
+  await ok("startConversation",{number:owner,goal:"Outra tarefa",durationMinutes:10});
+  await post(event(owner,"new-wait","Nova sessão"));
+  const result = await waiting;
+  assert.equal(result.status,"session_ended");
+  assert.deepEqual(result.messages,[]);
+  assert.deepEqual((await ok("getPendingMessages",{number:owner})).messages.map(m=>m.id),["new-wait"]);
+  await ok("acknowledgeMessages",{number:owner,messageIds:["new-wait"]});
+});
+
+test("long-poll libera espera ao desconectar requisição HTTP",async()=>{
+  const transient = new Client({name:"disconnect-test",version:"1"});
+  await transient.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {requestInit:{headers:{Authorization:`Bearer ${TOKEN}`}}}));
+  const waiting = transient.callTool({name:"waitForPendingMessages",arguments:{number:owner,timeoutSeconds:5}}).catch(()=>null);
+  await delay(80);
+  const duplicate = await blocked("waitForPendingMessages",{number:owner,timeoutSeconds:1});
+  assert.match(duplicate.content[0].text,/Já existe uma espera/);
+  await transient.close();
+  await waiting;
+  await delay(80);
+  const restarted = ok("waitForPendingMessages",{number:owner,timeoutSeconds:3});
+  await delay(80);
+  await post(event(owner,"after-disconnect","Retorno"));
+  assert.equal((await restarted).status,"messages");
+});
+
+test("long-poll reage a edição pendente e cancela no encerramento, expiração ou abort",async()=>{
+  const store = new ConversationStore(":memory:",5,2);
+  try {
+    store.start(owner,"teste",1);
+    store.start(another,"outra",1);
+    store.ingest(event(owner,"edited","original"),"Pen");
+    store.acknowledge(owner,["edited"]);
+    let waiting = store.waitForPendingMessages(owner,60);
+    await assert.rejects(store.waitForPendingMessages(owner,60),/Já existe uma espera/);
+    store.ingest({event:"messages.edited",instance:"Pen",data:{key:{id:"edited",remoteJid:jid(owner),fromMe:false},editedMessage:{conversation:"alterado"}}},"Pen");
+    assert.equal((await waiting).messages[0].text,"alterado");
+    store.acknowledge(owner,["edited"]);
+    const controller = new AbortController();
+    waiting = store.waitForPendingMessages(owner,60,30,controller.signal);
+    const cancelled = assert.rejects(waiting,/cancelada/);
+    controller.abort();
+    await cancelled;
+    waiting = store.waitForPendingMessages(owner,60);
+    store.cleanup(Date.now()+120000);
+    assert.equal((await waiting).status,"session_ended");
+    store.start(owner,"reaberta",1);
+    waiting = store.waitForPendingMessages(owner,60);
+    const closed = assert.rejects(waiting,/Servidor encerrado/);
+    store.close();
+    await closed;
+  } catch (error) {
+    try { store.close(); } catch {}
+    throw error;
+  }
+});
+
+test("long-poll termina no prazo da sessão mesmo sem executar limpeza periódica",async t=>{
+  const store = new ConversationStore(":memory:");
+  const actualNow = Date.now;
+  const clock = t.mock.method(Date,"now",()=>actualNow()-59_000);
+  try {
+    store.start(owner,"expira logo",1);
+    clock.mock.restore();
+    const result = await store.waitForPendingMessages(owner,60);
+    assert.equal(result.status,"session_ended");
+    assert.equal(result.timedOut,false);
+    assert.deepEqual(result.messages,[]);
+  } finally {
+    clock.mock.restore();
+    store.close();
+  }
 });
 
 test("sessões persistem, expiram e descartam os dados; allowlist opcional",()=>{

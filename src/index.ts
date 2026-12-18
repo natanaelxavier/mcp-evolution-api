@@ -892,12 +892,14 @@ export async function startHttpServer(port: number = 3000) {
       return;
     }
 
-    const server = store ? createConversationServer(store, evolutionService) : createMcpServer();
+    const requestAbort = new AbortController();
+    const server = store ? createConversationServer(store, evolutionService, requestAbort.signal) : createMcpServer();
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true
     });
     res.once("close", () => {
+      requestAbort.abort();
       void server.close().catch(() => {});
     });
     try {
