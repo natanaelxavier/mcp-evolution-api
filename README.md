@@ -1,6 +1,6 @@
 # MCP Server para Evolution API
 
-Este projeto implementa um servidor MCP (Model Context Protocol) que expõe todas as funcionalidades da Evolution API v2 para modelos de linguagem.
+Este projeto implementa um servidor MCP (Model Context Protocol) com ferramentas para a Evolution API v2. Os endpoints e payloads implementados pelo cliente foram revisados contra a [tag oficial 2.3.7](https://github.com/evolution-foundation/evolution-api/tree/2.3.7). As integrações opcionais dependem de habilitação e permissões no servidor Evolution API.
 
 ## Funcionalidades
 
@@ -90,7 +90,7 @@ EVOLUTION_API_URL=https://seu-servidor-evolution-api.com
 # Chave API da Evolution API
 EVOLUTION_API_KEY=sua-chave-api
 
-# Nome da instância WhatsApp na Evolution API
+# Nome EXATO da instância no Manager (ex.: Pen), não o UUID nem o número
 EVOLUTION_API_INSTANCE=instancia-padrao
 
 # Transporte remoto autenticado
@@ -212,9 +212,9 @@ O servidor MCP expõe as seguintes ferramentas que podem ser chamadas pelo clien
 
 ### Controle de Chat
 - `checkWhatsAppNumber`: Verifica se um número é do WhatsApp
-- `markMessageAsRead`: Marca mensagem como lida
-- `archiveChat`: Arquiva/desarquiva um chat
-- `deleteMessageForEveryone`: Exclui mensagem para todos
+- `markMessageAsRead`: Marca mensagem como lida (ID, remoteJid e fromMe)
+- `archiveChat`: Arquiva/desarquiva um chat (shouldArchive: true/false)
+- `deleteMessageForEveryone`: Exclui mensagem para todos (ID, remoteJid, fromMe e participant opcional)
 
 ### Perfil
 - `updateProfileName`: Atualiza o nome do perfil
@@ -267,6 +267,15 @@ console.log(mediaResult.content[0].text);
 const groups = await client.loadResource("groups://list");
 console.log(groups.contents[0].text);
 ```
+
+## Compatibilidade e testes da Evolution API 2.3.7
+
+- O nome da instância é o segmento de URL para as rotas da Evolution; não utilize o UUID exibido no URL do Manager.
+- `getInstanceStatus` lê `instance.state` (por exemplo, open, close ou connecting).
+- `sendTextMessage` chama POST /message/sendText/{instance} com number e text diretamente no JSON. O retorno indica aceitação da mensagem pela API e seu status, não confirma entrega ao WhatsApp.
+- Chats e perfis usam /chat; grupos usam os parâmetros e métodos definidos na v2.3.7.
+- Os testes de contrato verificam os métodos, caminhos, parâmetros e payloads do cliente a partir de respostas simuladas. Execute `npm ci && npm test`; não são enviadas mensagens reais.
+- O MCP não recebe webhooks automaticamente, nem implementa autorização temporária por conversa. A leitura de mensagens no cliente interno utiliza filtros de JID e paginação, mas não está exposta como nova ferramenta MCP neste ajuste.
 
 ## Licença
 

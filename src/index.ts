@@ -35,6 +35,7 @@ server.registerTool("getApiStatus",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao conectar à Evolution API: ${(error as Error).message}` 
@@ -55,11 +56,12 @@ server.registerTool("getInstanceStatus",
       return {
         content: [{ 
           type: "text", 
-          text: `Status da instância: ${status.state || "Desconhecido"}` 
+          text: `Status da instância ${status.instanceName}: ${status.state}`
         }]
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao verificar status da instância: ${(error as Error).message}` 
@@ -86,6 +88,7 @@ server.registerTool("setPresence",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao definir presença: ${(error as Error).message}` 
@@ -109,6 +112,7 @@ server.registerTool("logoutInstance",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao desconectar instância: ${(error as Error).message}` 
@@ -132,6 +136,7 @@ server.registerTool("restartInstance",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao reiniciar instância: ${(error as Error).message}` 
@@ -149,9 +154,11 @@ server.registerTool("sendTextMessage",
     number: z.string().min(1).describe("Número do destinatário no formato internacional (ex: 5511999999999)"),
     text: z.string().min(1).describe("Texto da mensagem a ser enviada"),
     options: z.object({
-      delay: z.number().optional().describe("Atraso em milissegundos"),
-      presence: z.enum(["composing", "recording", "paused"]).optional().describe("Presença a mostrar"),
-      quotedMessageId: z.string().optional().describe("ID da mensagem a ser citada")
+      delay: z.number().int().nonnegative().optional().describe("Atraso em milissegundos"),
+      linkPreview: z.boolean().optional().describe("Mostrar prévia do link"),
+      quotedMessageId: z.string().optional().describe("ID da mensagem a ser citada"),
+      quotedText: z.string().optional().describe("Texto original da mensagem citada"),
+      mentionedList: z.array(z.string()).min(1).optional().describe("Números a mencionar")
     }).optional().describe("Opções adicionais para o envio")
   } },
   async ({ number, text, options }) => {
@@ -160,11 +167,12 @@ server.registerTool("sendTextMessage",
       return {
         content: [{ 
           type: "text", 
-          text: `Mensagem enviada com sucesso: ${result?.key?.id || "ID não disponível"}` 
+          text: `Mensagem aceita pela Evolution API. ID: ${result?.key?.id || "ID não disponível"}; status: ${result?.status || "não informado"}`
         }]
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar mensagem: ${(error as Error).message}` 
@@ -202,6 +210,7 @@ server.registerTool("sendMedia",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar mídia: ${(error as Error).message}` 
@@ -235,6 +244,7 @@ server.registerTool("sendAudio",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar áudio: ${(error as Error).message}` 
@@ -264,6 +274,7 @@ server.registerTool("sendSticker",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar sticker: ${(error as Error).message}` 
@@ -296,6 +307,7 @@ server.registerTool("sendLocation",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar localização: ${(error as Error).message}` 
@@ -327,6 +339,7 @@ server.registerTool("sendContact",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar contato: ${(error as Error).message}` 
@@ -341,7 +354,7 @@ server.registerTool("sendPoll",
   { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     name: z.string().min(1).describe("Pergunta da enquete"),
-    options: z.array(z.string()).min(2).describe("Opções de resposta"),
+    options: z.array(z.string()).min(2).max(10).refine(values => new Set(values).size === values.length, "As opções devem ser únicas").describe("Opções de resposta"),
     multipleChoice: z.boolean().optional().describe("Permite múltiplas escolhas")
   } },
   async ({ number, name, options, multipleChoice }) => {
@@ -358,6 +371,7 @@ server.registerTool("sendPoll",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao enviar enquete: ${(error as Error).message}` 
@@ -377,7 +391,9 @@ server.registerTool("checkWhatsAppNumber",
   async ({ phone }) => {
     try {
       const result = await evolutionService.checkWhatsAppNumber({ phone });
-      const isWhatsApp = result?.numbers?.[0]?.exists || false;
+      const record = result.numbers[0];
+      if (!record) throw new Error("A Evolution API não retornou o resultado da consulta.");
+      const isWhatsApp = record.exists;
       return {
         content: [{ 
           type: "text", 
@@ -388,6 +404,7 @@ server.registerTool("checkWhatsAppNumber",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao verificar número: ${(error as Error).message}` 
@@ -400,11 +417,13 @@ server.registerTool("checkWhatsAppNumber",
 // Adiciona ferramenta para marcar mensagem como lida
 server.registerTool("markMessageAsRead",
   { inputSchema: {
-    messageId: z.string().min(1).describe("ID da mensagem a ser marcada como lida")
+    messageId: z.string().min(1).describe("ID da mensagem a ser marcada como lida"),
+    remoteJid: z.string().min(1).describe("JID do chat de origem"),
+    fromMe: z.boolean().default(false).describe("Se a mensagem foi enviada pelo próprio número")
   } },
-  async ({ messageId }) => {
+  async ({ messageId, remoteJid, fromMe }) => {
     try {
-      await evolutionService.markMessageAsRead(messageId);
+      await evolutionService.markMessageAsRead({ id: messageId, remoteJid, fromMe });
       return {
         content: [{ 
           type: "text", 
@@ -413,6 +432,7 @@ server.registerTool("markMessageAsRead",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao marcar mensagem como lida: ${(error as Error).message}` 
@@ -430,7 +450,7 @@ server.registerTool("archiveChat",
   } },
   async ({ number, shouldArchive }) => {
     try {
-      await evolutionService.archiveChat(number);
+      await evolutionService.archiveChat(number, shouldArchive);
       return {
         content: [{ 
           type: "text", 
@@ -441,6 +461,7 @@ server.registerTool("archiveChat",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao ${shouldArchive ? 'arquivar' : 'desarquivar'} chat: ${(error as Error).message}` 
@@ -453,11 +474,14 @@ server.registerTool("archiveChat",
 // Adiciona ferramenta para excluir mensagem para todos
 server.registerTool("deleteMessageForEveryone",
   { inputSchema: {
-    messageId: z.string().min(1).describe("ID da mensagem a ser excluída")
+    messageId: z.string().min(1).describe("ID da mensagem a ser excluída"),
+    remoteJid: z.string().min(1).describe("JID do chat de origem"),
+    fromMe: z.boolean().describe("Se a mensagem foi enviada pelo próprio número"),
+    participant: z.string().optional().describe("JID do participante, quando aplicável")
   } },
-  async ({ messageId }) => {
+  async ({ messageId, remoteJid, fromMe, participant }) => {
     try {
-      await evolutionService.deleteMessageForEveryone(messageId);
+      await evolutionService.deleteMessageForEveryone({ id: messageId, remoteJid, fromMe, participant });
       return {
         content: [{ 
           type: "text", 
@@ -466,6 +490,7 @@ server.registerTool("deleteMessageForEveryone",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao excluir mensagem: ${(error as Error).message}` 
@@ -493,6 +518,7 @@ server.registerTool("updateProfileName",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao atualizar nome do perfil: ${(error as Error).message}` 
@@ -518,6 +544,7 @@ server.registerTool("updateProfileStatus",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao atualizar status do perfil: ${(error as Error).message}` 
@@ -546,11 +573,12 @@ server.registerTool("createGroup",
       return {
         content: [{ 
           type: "text", 
-          text: `Grupo "${subject}" criado com sucesso. ID: ${result.groupId}` 
+          text: `Grupo "${subject}" criado com sucesso. ID: ${result.id}`
         }]
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao criar grupo: ${(error as Error).message}` 
@@ -581,6 +609,7 @@ server.registerTool("addGroupParticipants",
       };
     } catch (error) {
       return {
+        isError: true,
         content: [{ 
           type: "text", 
           text: `Erro ao adicionar participantes: ${(error as Error).message}` 
@@ -606,7 +635,7 @@ server.registerResource(
         contents: [{
           uri: uri.href,
           text: `Contatos disponíveis (${contacts.length}):\n${contacts
-            .map((contact: any) => `- ${contact.name || "Sem nome"}: ${contact.id.replace("@c.us", "")}`)
+            .map((contact: any) => `- ${contact.pushName || contact.name || "Sem nome"}: ${(contact.remoteJid || contact.id || "").replace(/@(s\.whatsapp\.net|c\.us)$/, "")}`)
             .join("\n")}`
         }]
       };
@@ -635,7 +664,7 @@ server.registerResource(
         contents: [{
           uri: uri.href,
           text: `Conversas disponíveis (${chats.length}):\n${chats
-            .map((chat: any) => `- ${chat.name || chat.id || "Chat sem nome"}`)
+            .map((chat: any) => `- ${chat.pushName || chat.name || chat.remoteJid || chat.id || "Chat sem nome"}`)
             .join("\n")}`
         }]
       };
@@ -664,7 +693,7 @@ server.registerResource(
         contents: [{
           uri: uri.href,
           text: `Grupos disponíveis (${groups.length}):\n${groups
-            .map((group: any) => `- ${group.subject || group.id || "Grupo sem nome"} (${group.participants?.length || 0} membros)`)
+            .map((group: any) => `- ${group.subject || group.id || "Grupo sem nome"} (${group.size ?? group.participants?.length ?? 0} membros)`)
             .join("\n")}`
         }]
       };

@@ -13,9 +13,7 @@ export interface ApiInfo {
 // Status da instância
 export interface InstanceStatus {
   state: string;
-  status: string;
-  qrcode?: string;
-  message?: string;
+  instanceName: string;
 }
 
 // Mensagens de texto
@@ -27,7 +25,8 @@ export interface SendTextMessageRequest {
 
 export interface MessageOptions {
   delay?: number;
-  presence?: "composing" | "recording" | "paused";
+  linkPreview?: boolean;
+  quotedText?: string;
   quotedMessageId?: string;
   mentionedList?: string[];
 }
@@ -39,9 +38,10 @@ export interface SendTextMessageResponse {
     fromMe: boolean;
   };
   message: {
-    conversation: string;
+    conversation?: string;
+    extendedTextMessage?: { text?: string };
   };
-  messageTimestamp: number;
+  messageTimestamp: number | string;
   status: string;
 }
 
@@ -54,7 +54,7 @@ export interface CheckNumberResponse {
   numbers: Array<{
     jid: string;
     exists: boolean;
-    phone: string;
+    number: string;
   }>;
 }
 
@@ -62,6 +62,8 @@ export interface CheckNumberResponse {
 export interface Contact {
   id: string;
   name?: string;
+  pushName?: string;
+  remoteJid?: string;
   pushname?: string;
   shortName?: string;
   isMe?: boolean;
@@ -69,7 +71,9 @@ export interface Contact {
 }
 
 export interface Chat {
-  id: string;
+  id?: string;
+  remoteJid?: string;
+  pushName?: string;
   name?: string;
   lastMessage?: {
     text?: string;
@@ -113,7 +117,8 @@ export interface SendMediaRequest {
     url: string;
     caption?: string;
     fileName?: string;
-    mediaType?: "image" | "document" | "video" | "audio";
+    mediaType: "image" | "document" | "video" | "audio";
+    mimeType?: string;
   };
   options?: MessageOptions;
 }
@@ -166,6 +171,7 @@ export interface SendReactionRequest {
     key: {
       id: string;
       remoteJid: string;
+      fromMe: boolean;
     };
     reaction: string;
   };
@@ -211,6 +217,8 @@ export interface SendStatusRequest {
     type: "text" | "image" | "video" | "audio";
     content: string; // Texto ou URL
     caption?: string;
+    allContacts?: boolean;
+    statusJidList?: string[];
     options?: {
       backgroundColor?: string;
       font?: number;
@@ -222,7 +230,7 @@ export interface SendStatusRequest {
 export interface ProfileInfo {
   name?: string;
   status?: string;
-  picUrl?: string;
+  picture?: string;
   business?: {
     description?: string;
     email?: string;
@@ -238,12 +246,12 @@ export interface UpdateProfileRequest {
 
 // Privacidade
 export interface PrivacySettings {
-  readreceipts: "all" | "contacts" | "none";
-  profile: "all" | "contacts" | "none";
-  status: "all" | "contacts" | "none";
-  online: "all" | "contacts" | "none";
-  last: "all" | "contacts" | "none";
-  groupadd: "all" | "contacts" | "none";
+  readreceipts: "all" | "none";
+  profile: "all" | "contacts" | "contact_blacklist" | "none";
+  status: "all" | "contacts" | "contact_blacklist" | "none";
+  online: "all" | "match_last_seen";
+  last: "all" | "contacts" | "contact_blacklist" | "none";
+  groupadd: "all" | "contacts" | "contact_blacklist" | "none";
 }
 
 // Grupos
@@ -251,7 +259,7 @@ export interface CreateGroupRequest {
   subject: string;
   participants: string[];
   description?: string;
-  picture?: string;
+  promoteParticipants?: boolean;
 }
 
 export interface GroupInfo {
@@ -259,7 +267,8 @@ export interface GroupInfo {
   subject: string;
   description?: string;
   owner?: string;
-  participants: GroupParticipant[];
+  participants?: GroupParticipant[];
+  size?: number;
   creation?: number;
   ephemeralDuration?: number;
 }
@@ -278,57 +287,81 @@ export interface GroupUpdateRequest {
 
 export interface GroupSettingRequest {
   groupJid: string;
-  setting: "announcement" | "locked" | "unlocked";
+  setting: "announcement" | "not_announcement" | "locked" | "unlocked";
+}
+
+// Chave exigida pelas operações de mensagem da v2.3.7.
+export interface MessageKey {
+  id: string;
+  remoteJid: string;
+  fromMe: boolean;
 }
 
 // Webhook
 export interface WebhookConfig {
   url: string;
   enabled: boolean;
+  byEvents?: boolean;
+  base64?: boolean;
+  headers?: Record<string, string>;
   events?: WebhookEvent[];
 }
 
-export type WebhookEvent = 
-  | "message" 
-  | "message.ack" 
-  | "qr" 
-  | "connection.update" 
-  | "group.update" 
-  | "presence.update";
+export type WebhookEvent =
+  | "APPLICATION_STARTUP" | "QRCODE_UPDATED" | "MESSAGES_SET" | "MESSAGES_UPSERT"
+  | "MESSAGES_EDITED" | "MESSAGES_UPDATE" | "MESSAGES_DELETE" | "SEND_MESSAGE"
+  | "SEND_MESSAGE_UPDATE" | "CONTACTS_SET" | "CONTACTS_UPSERT" | "CONTACTS_UPDATE"
+  | "PRESENCE_UPDATE" | "CHATS_SET" | "CHATS_UPSERT" | "CHATS_UPDATE" | "CHATS_DELETE"
+  | "GROUPS_UPSERT" | "GROUP_UPDATE" | "GROUP_PARTICIPANTS_UPDATE" | "CONNECTION_UPDATE"
+  | "LABELS_EDIT" | "LABELS_ASSOCIATION" | "CALL" | "TYPEBOT_START" | "TYPEBOT_CHANGE_STATUS"
+  | "REMOVE_INSTANCE" | "LOGOUT_INSTANCE" | "INSTANCE_CREATE" | "INSTANCE_DELETE" | "STATUS_INSTANCE";
 
-// Chatwoot
 export interface ChatwootConfig {
   enabled: boolean;
-  account_id: string;
+  accountId: string;
   token: string;
-  endpoint: string;
-  instance_name?: string;
-  sign_msg?: boolean;
-  name_inbox?: string;
+  url: string;
+  signMsg: boolean;
+  reopenConversation: boolean;
+  conversationPending: boolean;
+  nameInbox?: string;
+  autoCreate?: boolean;
+  importContacts?: boolean;
+  importMessages?: boolean;
+  mergeBrazilContacts?: boolean;
+  daysLimitImportMessages?: number;
 }
 
-// Typebot
 export interface TypebotConfig {
   enabled: boolean;
   url: string;
   typebot: string;
+  triggerType: "all" | "keyword" | "none" | "advanced";
+  triggerOperator?: "equals" | "contains" | "startsWith" | "endsWith" | "regex";
+  triggerValue?: string;
+  description?: string;
   expire?: number;
-  keyword_finish?: string[];
-  delay_message?: number;
-  unknown_message?: string;
-  listening_from_me?: boolean;
+  keywordFinish?: string;
+  delayMessage?: number;
+  unknownMessage?: string;
+  listeningFromMe?: boolean;
+  stopBotFromMe?: boolean;
+  ignoreJids?: string[];
 }
 
-// Instância
 export interface InstanceConfig {
   instanceName: string;
+  integration?: "WHATSAPP-BAILEYS" | "WHATSAPP-BUSINESS" | "EVOLUTION";
+  qrcode?: boolean;
+  number?: string;
+  token?: string;
+  businessId?: string;
   webhook?: WebhookConfig;
-  settings?: {
-    reject_call?: boolean;
-    msg_call?: string;
-    groups_ignore?: boolean;
-    always_online?: boolean;
-    read_messages?: boolean;
-    read_status?: boolean;
-  };
+  rejectCall?: boolean;
+  msgCall?: string;
+  groupsIgnore?: boolean;
+  alwaysOnline?: boolean;
+  readMessages?: boolean;
+  readStatus?: boolean;
+  syncFullHistory?: boolean;
 }

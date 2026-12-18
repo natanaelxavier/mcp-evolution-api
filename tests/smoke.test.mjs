@@ -6,11 +6,24 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const TOKEN = "test-token-not-a-real-secret-123456789";
-const mock = http.createServer((req, res) => {
+const mock = http.createServer(async (req, res) => {
   assert.equal(req.headers.apikey, "fake-key");
-  assert.equal(req.url, "/");
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ version: "2.mock", status: "ok" }));
+  if (req.url === "/") {
+    res.end(JSON.stringify({ version: "2.mock", status: "ok" }));
+  } else if (req.url === "/instance/connectionState/mock-instance") {
+    res.end(JSON.stringify({ instance: { instanceName: "mock-instance", state: "open" } }));
+  } else if (req.url === "/message/sendText/mock-instance" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    assert.deepEqual(body, { number: "5500000000000", text: "Oi" });
+    res.writeHead(201);
+    res.end(JSON.stringify({ key: {id:"test-id"}, status:"PENDING" }));
+  } else {
+    res.writeHead(404);
+    res.end(JSON.stringify({ error:"Not Found" }));
+  }
 });
 
 await new Promise(resolve => mock.listen(0, "127.0.0.1", resolve));
@@ -44,6 +57,13 @@ test("MCP remoto rejeita acesso sem token e permite cliente autorizado", async (
     assert.ok(tools.some(tool => tool.name === "sendTextMessage"));
     const result = await client.callTool({ name: "getApiStatus", arguments: {} });
     assert.match(result.content[0].text, /2\.mock/);
+    const state = await client.callTool({ name: "getInstanceStatus", arguments: {} });
+    assert.match(state.content[0].text, /mock-instance: open/);
+    const send = await client.callTool({ name: "sendTextMessage", arguments: {number:"5500000000000",text:"Oi"} });
+    assert.match(send.content[0].text, /test-id; status: PENDING/);
+    const failure = await client.callTool({ name: "checkWhatsAppNumber", arguments: { phone:"5500000000000" } });
+    assert.equal(failure.isError, true);
+    assert.match(failure.content[0].text, /HTTP 404/);
   } finally {
     await client.close();
     server.closeAllConnections();

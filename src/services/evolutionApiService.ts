@@ -1,816 +1,277 @@
-import axios from "axios";
+// Contrato conferido na tag 2.3.7 do evolution-foundation/evolution-api.
+import axios, { type AxiosRequestConfig } from "axios";
 import { config } from "../config.js";
-import { 
-  ApiInfo, 
-  InstanceStatus, 
-  SendTextMessageRequest, 
-  SendTextMessageResponse, 
-  CheckNumberRequest, 
-  CheckNumberResponse,
-  Contact,
-  Chat,
-  SendTemplateRequest,
-  SendMediaRequest,
-  SendAudioRequest,
-  SendStickerRequest,
-  SendLocationRequest,
-  SendContactRequest,
-  SendReactionRequest,
-  SendPollRequest,
-  SendListRequest,
-  SendStatusRequest,
-  ProfileInfo,
-  UpdateProfileRequest,
-  PrivacySettings,
-  CreateGroupRequest,
-  GroupInfo,
-  GroupUpdateRequest,
-  GroupSettingRequest,
-  WebhookConfig,
-  ChatwootConfig,
-  TypebotConfig,
-  InstanceConfig
+import type {
+  ApiInfo, InstanceStatus, InstanceConfig, WebhookConfig, MessageOptions,
+  SendTextMessageRequest, SendTextMessageResponse, SendTemplateRequest,
+  SendStatusRequest, SendMediaRequest, SendAudioRequest, SendStickerRequest,
+  SendLocationRequest, SendContactRequest, SendReactionRequest, SendPollRequest,
+  SendListRequest, CheckNumberRequest, CheckNumberResponse, Contact, Chat,
+  MessageKey, ProfileInfo, PrivacySettings, CreateGroupRequest, GroupInfo,
+  GroupUpdateRequest, GroupSettingRequest, TypebotConfig, ChatwootConfig,
 } from "../types.js";
 
-// Cliente Axios configurado para a Evolution API
 const apiClient = axios.create({
   baseURL: config.evolutionApi.baseUrl,
-  headers: {
-    "Content-Type": "application/json",
-    "apikey": config.evolutionApi.apiKey
-  }
+  headers: { "Content-Type": "application/json", apikey: config.evolutionApi.apiKey },
+  timeout: 30_000,
+  // Não siga redirecionamentos para outro host com credenciais.
+  maxRedirects: 0,
 });
 
-// Classe de serviço para a Evolution API
+function messageOptions(options?: MessageOptions) {
+  return {
+    delay: options?.delay,
+    linkPreview: options?.linkPreview,
+    mentioned: options?.mentionedList,
+    ...(options?.quotedMessageId ? {
+      quoted: {
+        key: { id: options.quotedMessageId },
+        ...(options.quotedText !== undefined ? { message: { conversation: options.quotedText } } : {})
+      }
+    } : {})
+  };
+}
+
+function jid(number: string) {
+  return number.includes("@") ? number : `${number}@s.whatsapp.net`;
+}
+
+function groupJid(id: string) {
+  return id.endsWith("@g.us") ? id : `${id}@g.us`;
+}
+
+function collection<T>(data: unknown): T[] {
+  if (Array.isArray(data)) return data as T[];
+  if (data && typeof data === "object" && "data" in data && Array.isArray(data.data)) return data.data as T[];
+  throw new Error("Resposta inesperada da Evolution API: lista não encontrada.");
+}
+
 export class EvolutionApiService {
-  private instanceId: string;
+  private readonly instanceName: string;
 
-  constructor(instanceId: string = config.evolutionApi.instanceId) {
-    this.instanceId = instanceId;
+  constructor(instanceName: string = config.evolutionApi.instanceName) {
+    this.instanceName = instanceName.trim();
+    if (!this.instanceName) throw new Error("Configure EVOLUTION_API_INSTANCE com o nome da instância.");
   }
 
-  // ===== FUNÇÕES GERAIS DA API =====
+  private route(resource: string, action: string) {
+    return `/${resource}/${action}/${encodeURIComponent(this.instanceName)}`;
+  }
 
-  // Obter informações sobre a API
-  async getApiInfo(): Promise<ApiInfo> {
+  private async request<T = any>(method: string, path: string, data?: unknown, params?: AxiosRequestConfig["params"]): Promise<T> {
     try {
-      const response = await apiClient.get<ApiInfo>("/");
+      const response = await apiClient.request<T>({ method, url: path, data, params });
       return response.data;
     } catch (error) {
-      console.error("Erro ao obter informações da API:", error instanceof Error ? error.message : "Erro desconhecido");
+      if (axios.isAxiosError(error)) {
+        const code = error.response?.status;
+        // Não exponha headers, payloads ou credenciais em erros.
+        const detail = code === 404 ? " Confira o nome da instância (não o UUID), a URL e a rota da Evolution API." :
+          code === 401 || code === 403 ? " Confira a chave e a permissão da instância." :
+          code === 400 ? " A Evolution API rejeitou os parâmetros ou o estado da operação." : "";
+        throw new Error(`Evolution API: ${method} ${path} — ${code ? `HTTP ${code}` : "falha de conexão"}.${detail}`);
+      }
       throw error;
     }
   }
 
-  // ===== GESTÃO DE INSTÂNCIAS =====
+  // Instâncias e configuração
+  getApiInfo() { return this.request<ApiInfo>("GET", "/"); }
 
-  // Verificar status da instância
   async getInstanceStatus(): Promise<InstanceStatus> {
-    try {
-      const response = await apiClient.get<InstanceStatus>(`/instance/connectionState/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao verificar status da instância:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+    const data = await this.request<{ instance?: { instanceName?: string; state?: string }; state?: string }>(
+      "GET", this.route("instance", "connectionState"));
+    const state = data.instance?.state ?? data.state;
+    if (!state) throw new Error("A Evolution API não retornou o estado da instância. Confira o nome e a conexão.");
+    return { state, instanceName: data.instance?.instanceName ?? this.instanceName };
   }
 
-  // Criar uma nova instância
-  async createInstance(instanceName: string, config?: InstanceConfig): Promise<any> {
-    try {
-      const response = await apiClient.post('/instance/create', {
-        instanceName,
-        ...config
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao criar instância:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  createInstance(instanceName: string, settings?: Omit<InstanceConfig, "instanceName">) {
+    return this.request("POST", "/instance/create", { integration: "WHATSAPP-BAILEYS", ...settings, instanceName });
+  }
+  deleteInstance() { return this.request("DELETE", this.route("instance", "delete")); }
+  restartInstance() { return this.request("POST", this.route("instance", "restart")); }
+  setPresence(presence: "available" | "unavailable" | "composing" | "recording" | "paused") {
+    return this.request("POST", this.route("instance", "setPresence"), { presence });
+  }
+  logout() { return this.request("DELETE", this.route("instance", "logout")); }
+  setWebhook(webhook: WebhookConfig) { return this.request("POST", this.route("webhook", "set"), { webhook }); }
+  getWebhook() { return this.request("GET", this.route("webhook", "find")); }
+  setSettings(settings: {
+    rejectCall: boolean; groupsIgnore: boolean; alwaysOnline: boolean; readMessages: boolean;
+    readStatus: boolean; syncFullHistory: boolean; msgCall?: string; wavoipToken?: string;
+  }) { return this.request("POST", this.route("settings", "set"), settings); }
+  getSettings() { return this.request("GET", this.route("settings", "find")); }
+
+  // Mensagens: payloads v2.3.7 são planos; não use textMessage/options aninhados.
+  sendTextMessage({ number, text, options }: SendTextMessageRequest) {
+    return this.request<SendTextMessageResponse>("POST", this.route("message", "sendText"), { number, text, ...messageOptions(options) });
+  }
+  sendTemplate({ number, template, options }: SendTemplateRequest) {
+    return this.request("POST", this.route("message", "sendTemplate"), {
+      number, name: template.name, language: template.language.code, components: template.components,
+      ...messageOptions(options),
+    });
+  }
+  sendStatus({ status }: SendStatusRequest) {
+    if (!status.allContacts && !status.statusJidList?.length) throw new Error("Informe explicitamente os destinatários do status.");
+    return this.request("POST", this.route("message", "sendStatus"), {
+      type: status.type, content: status.content, caption: status.caption,
+      allContacts: status.allContacts ?? false, statusJidList: status.statusJidList,
+      ...status.options,
+    });
+  }
+  sendMedia({ number, media, options }: SendMediaRequest) {
+    return this.request("POST", this.route("message", "sendMedia"), {
+      number, media: media.url, mediatype: media.mediaType, mimetype: media.mimeType,
+      caption: media.caption, fileName: media.fileName, ...messageOptions(options),
+    });
+  }
+  sendAudio({ number, audio, options }: SendAudioRequest) {
+    if (audio.ptt === false) return this.sendMedia({ number, media: { url: audio.url, mediaType: "audio" }, options });
+    return this.request("POST", this.route("message", "sendWhatsAppAudio"), { number, audio: audio.url, ...messageOptions(options) });
+  }
+  sendSticker({ number, sticker, options }: SendStickerRequest) {
+    return this.request("POST", this.route("message", "sendSticker"), { number, sticker: sticker.url, ...messageOptions(options) });
+  }
+  sendLocation({ number, location, options }: SendLocationRequest) {
+    return this.request("POST", this.route("message", "sendLocation"), {
+      number, latitude: location.lat, longitude: location.lng, name: location.title ?? "", address: location.address ?? "",
+      ...messageOptions(options),
+    });
+  }
+  sendContact({ number, contact, options }: SendContactRequest) {
+    return this.request("POST", this.route("message", "sendContact"), { number, contact: [contact], ...messageOptions(options) });
+  }
+  sendReaction({ reactionMessage }: SendReactionRequest) {
+    return this.request("POST", this.route("message", "sendReaction"), reactionMessage);
+  }
+  sendPoll({ number, poll, options }: SendPollRequest) {
+    return this.request("POST", this.route("message", "sendPoll"), {
+      number, name: poll.name, values: poll.options, selectableCount: poll.multipleChoice ? poll.options.length : 1,
+      ...messageOptions(options),
+    });
+  }
+  sendList({ number, list, options }: SendListRequest) {
+    return this.request("POST", this.route("message", "sendList"), {
+      number, title: list.title, description: list.description, buttonText: list.buttonText,
+      sections: list.sections.map(section => ({
+        title: section.title, rows: section.rows.map(({ id, ...row }) => ({ ...row, rowId: id })),
+      })),
+      ...messageOptions(options),
+    });
   }
 
-  // Excluir uma instância
-  async deleteInstance(): Promise<any> {
-    try {
-      const response = await apiClient.delete(`/instance/delete/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao excluir instância:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Redefinir a instância
-  async restartInstance(): Promise<any> {
-    try {
-      const response = await apiClient.put(`/instance/restart/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao reiniciar instância:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Configurar presença da instância
-  async setPresence(presence: "available" | "unavailable" | "composing" | "recording" | "paused"): Promise<any> {
-    try {
-      const response = await apiClient.post(`/instance/presence/${this.instanceId}`, {
-        presence
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao definir presença:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Desconectar a instância do WhatsApp
-  async logout(): Promise<any> {
-    try {
-      const response = await apiClient.post(`/instance/logout/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao desconectar instância:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== WEBHOOK =====
-
-  // Configurar Webhook
-  async setWebhook(webhook: WebhookConfig): Promise<any> {
-    try {
-      const response = await apiClient.post(`/webhook/set/${this.instanceId}`, webhook);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao configurar webhook:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar configuração do Webhook
-  async getWebhook(): Promise<any> {
-    try {
-      const response = await apiClient.get(`/webhook/find/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar webhook:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== CONFIGURAÇÕES =====
-
-  // Definir configurações da instância
-  async setSettings(settings: any): Promise<any> {
-    try {
-      const response = await apiClient.post(`/settings/set/${this.instanceId}`, settings);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao definir configurações:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar configurações da instância
-  async getSettings(): Promise<any> {
-    try {
-      const response = await apiClient.get(`/settings/find/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar configurações:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== ENVIO DE MENSAGENS =====
-
-  // Enviar mensagem de texto
-  async sendTextMessage({ number, text, options }: SendTextMessageRequest): Promise<SendTextMessageResponse> {
-    try {
-      const response = await apiClient.post<SendTextMessageResponse>(`/message/text/${this.instanceId}`, {
-        number,
-        options: options || { delay: 1200 },
-        textMessage: { text }
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar mensagem de texto:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar template
-  async sendTemplate(data: SendTemplateRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/template/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar template:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar status
-  async sendStatus(data: SendStatusRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/status/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar status:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar mídia
-  async sendMedia(data: SendMediaRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/media/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar mídia:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar áudio WhatsApp
-  async sendAudio(data: SendAudioRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/audio/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar áudio:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar sticker
-  async sendSticker(data: SendStickerRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/sticker/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar sticker:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar localização
-  async sendLocation(data: SendLocationRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/location/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar localização:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar contato
-  async sendContact(data: SendContactRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/contact/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar contato:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar reação
-  async sendReaction(data: SendReactionRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/reaction/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar reação:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar enquete
-  async sendPoll(data: SendPollRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/poll/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar enquete:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar lista
-  async sendList(data: SendListRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/message/list/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar lista:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== CONTROLADOR DE CHAT =====
-
-  // Verificar se um número é do WhatsApp
+  // Chat
   async checkWhatsAppNumber({ phone }: CheckNumberRequest): Promise<CheckNumberResponse> {
-    try {
-      const response = await apiClient.post<CheckNumberResponse>(`/chat/whatsappNumbers/${this.instanceId}`, {
-        numbers: [phone]
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao verificar número de WhatsApp:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+    const result = await this.request("POST", this.route("chat", "whatsappNumbers"), { numbers: [phone] });
+    return { numbers: collection(result) };
   }
-
-  // Marcar mensagem como lida
-  async markMessageAsRead(messageId: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/chat/markMessageAsRead/${this.instanceId}`, {
-        messageId
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao marcar mensagem como lida:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  markMessageAsRead(key: MessageKey) {
+    return this.request("POST", this.route("chat", "markMessageAsRead"), { readMessages: [key] });
   }
-
-  // Arquivar chat
-  async archiveChat(number: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/chat/archiveChat/${this.instanceId}`, {
-        phone: number,
-        action: "archive" // ou "unarchive"
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao arquivar chat:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  archiveChat(number: string, archive = true) {
+    return this.request("POST", this.route("chat", "archiveChat"), { chat: jid(number), archive });
   }
-
-  // Excluir mensagem para todos
-  async deleteMessageForEveryone(messageId: string): Promise<any> {
-    try {
-      const response = await apiClient.delete(`/chat/deleteMessageForEveryone/${this.instanceId}/${messageId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao excluir mensagem para todos:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  deleteMessageForEveryone(key: MessageKey & { participant?: string }) {
+    return this.request("DELETE", this.route("chat", "deleteMessageForEveryone"), key);
   }
-
-  // Definir presença no chat
-  async sendPresence(presence: string, chatJid: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/chat/presence/${this.instanceId}`, {
-        presence,
-        chatJid
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao definir presença no chat:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  sendPresence(presence: string, chatJid: string, delay = 0) {
+    return this.request("POST", this.route("chat", "sendPresence"), { number: chatJid, presence, delay });
   }
-
-  // Buscar foto de perfil
-  async fetchProfilePictureUrl(number: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/chat/fetchProfilePictureUrl/${this.instanceId}`, {
-        number
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar foto de perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  fetchProfilePictureUrl(number: string) {
+    return this.request("POST", this.route("chat", "fetchProfilePictureUrl"), { number });
   }
-
-  // Buscar contatos
   async fetchContacts(): Promise<{ data: Contact[] }> {
-    try {
-      const response = await apiClient.post<{ data: Contact[] }>(`/chat/contacts/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar contatos:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+    return { data: collection(await this.request("POST", this.route("chat", "findContacts"), {})) };
   }
-
-  // Buscar mensagens
-  async findMessages(query: string, chatId?: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/chat/findMessages/${this.instanceId}`, {
-        query,
-        chatId
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar mensagens:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  // A busca da v2.3.7 usa where.key.remoteJid/id, com paginação. Não pesquisa texto livre.
+  findMessages(remoteJid: string, offset = 50, page = 1, messageId?: string) {
+    return this.request("POST", this.route("chat", "findMessages"), {
+      where: { key: { remoteJid: jid(remoteJid), id: messageId } }, offset, page,
+    });
   }
-
-  // Buscar mensagens de status
-  async findStatusMessages(): Promise<any> {
-    try {
-      const response = await apiClient.post(`/chat/findStatusMessages/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar mensagens de status:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  findStatusMessages() {
+    return this.request("POST", this.route("chat", "findStatusMessage"), {});
   }
-
-  // Atualizar mensagem
-  async updateMessage(messageId: string, text: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/chat/updateMessage/${this.instanceId}`, {
-        messageId,
-        text
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar mensagem:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  updateMessage(key: MessageKey, text: string) {
+    return this.request("POST", this.route("chat", "updateMessage"), { number: key.remoteJid, key, text });
   }
-
-  // Buscar conversas
   async fetchChats(): Promise<{ data: Chat[] }> {
-    try {
-      const response = await apiClient.get<{ data: Chat[] }>(`/chat/findChats/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar conversas:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+    return { data: collection(await this.request("POST", this.route("chat", "findChats"), {})) };
   }
 
-  // ===== CONFIGURAÇÕES DE PERFIL =====
-
-  // Buscar perfil de negócios
-  async fetchBusinessProfile(): Promise<any> {
-    try {
-      const response = await apiClient.post(`/profile/fetchBusinessProfile/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar perfil de negócios:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  // Perfil e privacidade pertencem a /chat, não /profile.
+  fetchBusinessProfile(number: string) { return this.request("POST", this.route("chat", "fetchBusinessProfile"), { number }); }
+  fetchProfile(number?: string) { return this.request<ProfileInfo>("POST", this.route("chat", "fetchProfile"), { number }); }
+  updateProfileName(name: string) { return this.request("POST", this.route("chat", "updateProfileName"), { name }); }
+  updateProfileStatus(status: string) { return this.request("POST", this.route("chat", "updateProfileStatus"), { status }); }
+  updateProfilePicture(url: string) { return this.request("POST", this.route("chat", "updateProfilePicture"), { picture: url }); }
+  removeProfilePicture() { return this.request("DELETE", this.route("chat", "removeProfilePicture")); }
+  fetchPrivacySettings() { return this.request<PrivacySettings>("GET", this.route("chat", "fetchPrivacySettings")); }
+  updatePrivacySettings(settings: PrivacySettings) {
+    return this.request("POST", this.route("chat", "updatePrivacySettings"), settings);
   }
 
-  // Buscar perfil
-  async fetchProfile(): Promise<ProfileInfo> {
-    try {
-      const response = await apiClient.post<ProfileInfo>(`/profile/fetchProfile/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  // Grupos
+  createGroup(data: CreateGroupRequest) { return this.request<GroupInfo>("POST", this.route("group", "create"), data); }
+  updateGroupPicture(groupId: string, url: string) {
+    return this.request("POST", this.route("group", "updateGroupPicture"), { groupJid: groupJid(groupId), image: url });
+  }
+  updateGroupSubject(groupId: string, subject: string) {
+    return this.request("POST", this.route("group", "updateGroupSubject"), { groupJid: groupJid(groupId), subject });
+  }
+  updateGroupDescription(groupId: string, description: string) {
+    return this.request("POST", this.route("group", "updateGroupDescription"), { groupJid: groupJid(groupId), description });
+  }
+  fetchInviteCode(groupId: string) {
+    return this.request("GET", this.route("group", "inviteCode"), undefined, { groupJid: groupJid(groupId) });
+  }
+  acceptInviteCode(code: string) {
+    return this.request("GET", this.route("group", "acceptInviteCode"), undefined, { inviteCode: code });
+  }
+  revokeInviteCode(groupId: string) {
+    return this.request("POST", this.route("group", "revokeInviteCode"), { groupJid: groupJid(groupId) });
+  }
+  sendGroupInvite(groupId: string, numbers: string[], description: string) {
+    return this.request("POST", this.route("group", "sendInvite"), { groupJid: groupJid(groupId), numbers, description });
+  }
+  findGroupByInviteCode(code: string) {
+    return this.request("GET", this.route("group", "inviteInfo"), undefined, { inviteCode: code });
+  }
+  findGroupByJid(groupId: string) {
+    return this.request<GroupInfo>("GET", this.route("group", "findGroupInfos"), undefined, { groupJid: groupJid(groupId) });
+  }
+  async fetchAllGroups(getParticipants = false): Promise<{ data: GroupInfo[] }> {
+    return { data: collection(await this.request("GET", this.route("group", "fetchAllGroups"),
+      undefined, { getParticipants: String(getParticipants) })) };
+  }
+  findGroupMembers(groupId: string) {
+    return this.request("GET", this.route("group", "participants"), undefined, { groupJid: groupJid(groupId) });
+  }
+  updateGroupMembers(data: GroupUpdateRequest) {
+    return this.request("POST", this.route("group", "updateParticipant"), { ...data, groupJid: groupJid(data.groupJid) });
+  }
+  updateGroupSetting(data: GroupSettingRequest) {
+    return this.request("POST", this.route("group", "updateSetting"), { groupJid: groupJid(data.groupJid), action: data.setting });
+  }
+  toggleEphemeral(groupId: string, expiration: 0 | 86400 | 604800 | 7776000) {
+    return this.request("POST", this.route("group", "toggleEphemeral"), { groupJid: groupJid(groupId), expiration });
+  }
+  leaveGroup(groupId: string) {
+    return this.request("DELETE", this.route("group", "leaveGroup"), undefined, { groupJid: groupJid(groupId) });
   }
 
-  // Atualizar nome do perfil
-  async updateProfileName(name: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/profile/updateProfileName/${this.instanceId}`, {
-        name
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar nome do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  // Integrações (dependem de habilitação na Evolution API).
+  setTypebot(data: TypebotConfig) { return this.request("POST", this.route("typebot", "create"), data); }
+  startTypebot(remoteJid: string, url: string, typebot: string) {
+    return this.request("POST", this.route("typebot", "start"), { remoteJid: jid(remoteJid), url, typebot });
   }
-
-  // Atualizar status do perfil
-  async updateProfileStatus(status: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/profile/updateProfileStatus/${this.instanceId}`, {
-        status
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar status do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
+  findTypebot() { return this.request<TypebotConfig[]>("GET", this.route("typebot", "find")); }
+  changeTypebotStatus(remoteJid: string, status: "opened" | "closed" | "paused" | "delete") {
+    return this.request("POST", this.route("typebot", "changeStatus"), { remoteJid: jid(remoteJid), status });
   }
-
-  // Atualizar foto do perfil
-  async updateProfilePicture(url: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/profile/updateProfilePicture/${this.instanceId}`, {
-        url
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar foto do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Remover foto do perfil
-  async removeProfilePicture(): Promise<any> {
-    try {
-      const response = await apiClient.delete(`/profile/removeProfilePicture/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao remover foto do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar configurações de privacidade
-  async fetchPrivacySettings(): Promise<PrivacySettings> {
-    try {
-      const response = await apiClient.get<PrivacySettings>(`/profile/fetchPrivacySettings/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar configurações de privacidade:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar configurações de privacidade
-  async updatePrivacySettings(settings: Partial<PrivacySettings>): Promise<any> {
-    try {
-      const response = await apiClient.put(`/profile/updatePrivacySettings/${this.instanceId}`, settings);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar configurações de privacidade:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== GERENCIAMENTO DE GRUPOS =====
-
-  // Criar grupo
-  async createGroup(data: CreateGroupRequest): Promise<any> {
-    try {
-      const response = await apiClient.post(`/group/create/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao criar grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar foto do grupo
-  async updateGroupPicture(groupId: string, url: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/updateGroupPicture/${this.instanceId}`, {
-        groupId,
-        url
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar foto do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar assunto do grupo
-  async updateGroupSubject(groupId: string, subject: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/updateGroupSubject/${this.instanceId}`, {
-        groupId,
-        subject
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar assunto do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar descrição do grupo
-  async updateGroupDescription(groupId: string, description: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/updateGroupDescription/${this.instanceId}`, {
-        groupId,
-        description
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar descrição do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar código de convite
-  async fetchInviteCode(groupId: string): Promise<any> {
-    try {
-      const response = await apiClient.get(`/group/fetchInviteCode/${this.instanceId}/${groupId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Aceitar código de convite
-  async acceptInviteCode(code: string): Promise<any> {
-    try {
-      const response = await apiClient.get(`/group/acceptInviteCode/${this.instanceId}/${code}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao aceitar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Revogar código de convite
-  async revokeInviteCode(groupId: string): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/revokeInviteCode/${this.instanceId}/${groupId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao revogar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Enviar convite de grupo
-  async sendGroupInvite(groupId: string, numbers: string[]): Promise<any> {
-    try {
-      const response = await apiClient.post(`/group/sendGroupInvite/${this.instanceId}`, {
-        groupId,
-        numbers
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao enviar convite de grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar grupo por código de convite
-  async findGroupByInviteCode(code: string): Promise<any> {
-    try {
-      const response = await apiClient.get(`/group/findGroupByInviteCode/${this.instanceId}/${code}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar grupo por código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar grupo por JID
-  async findGroupByJid(groupId: string): Promise<GroupInfo> {
-    try {
-      const response = await apiClient.get<GroupInfo>(`/group/findGroupByJid/${this.instanceId}/${groupId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar grupo por JID:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar todos os grupos
-  async fetchAllGroups(): Promise<{ data: GroupInfo[] }> {
-    try {
-      const response = await apiClient.get<{ data: GroupInfo[] }>(`/group/fetchAllGroups/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar todos os grupos:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar membros do grupo
-  async findGroupMembers(groupId: string): Promise<any> {
-    try {
-      const response = await apiClient.get(`/group/findGroupMembers/${this.instanceId}/${groupId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar membros do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar membros do grupo
-  async updateGroupMembers(data: GroupUpdateRequest): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/updateGroupMembers/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar membros do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Atualizar configuração do grupo
-  async updateGroupSetting(data: GroupSettingRequest): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/updateGroupSetting/${this.instanceId}`, data);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao atualizar configuração do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Alternar mensagens efêmeras
-  async toggleEphemeral(groupId: string, expiration: number): Promise<any> {
-    try {
-      const response = await apiClient.put(`/group/toggleEphemeral/${this.instanceId}`, {
-        groupId,
-        expiration // 0, 86400, 604800, 7776000
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao alternar mensagens efêmeras:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Sair do grupo
-  async leaveGroup(groupId: string): Promise<any> {
-    try {
-      const response = await apiClient.delete(`/group/leaveGroup/${this.instanceId}/${groupId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao sair do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== TYPEBOT =====
-
-  // Configurar Typebot
-  async setTypebot(config: TypebotConfig): Promise<any> {
-    try {
-      const response = await apiClient.post(`/typebot/set/${this.instanceId}`, config);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao configurar Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Iniciar Typebot
-  async startTypebot(number: string): Promise<any> {
-    try {
-      const response = await apiClient.post(`/typebot/start/${this.instanceId}`, {
-        number
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao iniciar Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar configuração do Typebot
-  async findTypebot(): Promise<TypebotConfig> {
-    try {
-      const response = await apiClient.get<TypebotConfig>(`/typebot/find/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar configuração do Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Alterar status do Typebot
-  async changeTypebotStatus(enabled: boolean): Promise<any> {
-    try {
-      const response = await apiClient.post(`/typebot/changeStatus/${this.instanceId}`, {
-        enabled
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao alterar status do Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // ===== CHATWOOT =====
-
-  // Configurar Chatwoot
-  async setChatwoot(config: ChatwootConfig): Promise<any> {
-    try {
-      const response = await apiClient.post(`/chatwoot/set/${this.instanceId}`, config);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao configurar Chatwoot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-
-  // Buscar configuração do Chatwoot
-  async findChatwoot(): Promise<ChatwootConfig> {
-    try {
-      const response = await apiClient.get<ChatwootConfig>(`/chatwoot/find/${this.instanceId}`);
-      return response.data;
-    } catch (error) {
-      console.error("Erro ao buscar configuração do Chatwoot:", error instanceof Error ? error.message : "Erro desconhecido");
-      throw error;
-    }
-  }
-} 
+  setChatwoot(data: ChatwootConfig) { return this.request("POST", this.route("chatwoot", "set"), data); }
+  findChatwoot() { return this.request<ChatwootConfig>("GET", this.route("chatwoot", "find")); }
+}
