@@ -46,7 +46,7 @@ O servidor expõe todas as categorias de funcionalidades da Evolution API:
 
 ## Requisitos
 
-- Node.js 18+
+- Node.js 22+
 - NPM ou Yarn
 - Acesso a um servidor Evolution API v2
 
@@ -58,7 +58,7 @@ O servidor expõe todas as categorias de funcionalidades da Evolution API:
 # Instalar localmente
 git clone https://github.com/IntuitivePhella/mcp-evolution-api.git
 cd mcp-evolution-api
-npm install
+npm ci
 npm run build
 ```
 
@@ -90,14 +90,14 @@ EVOLUTION_API_URL=https://seu-servidor-evolution-api.com
 # Chave API da Evolution API
 EVOLUTION_API_KEY=sua-chave-api
 
-# ID da instância WhatsApp na Evolution API
+# Nome da instância WhatsApp na Evolution API
 EVOLUTION_API_INSTANCE=instancia-padrao
 
-# Habilitar servidor WebSocket (opcional)
-ENABLE_WEBSOCKET=true
-
-# Porta para o servidor WebSocket (opcional)
+# Transporte remoto autenticado
+MCP_TRANSPORT=http
 PORT=3000
+# Gere um token exclusivo com: openssl rand -hex 32
+MCP_AUTH_TOKEN=seu-token-de-pelo-menos-32-caracteres
 ```
 
 ## Execução
@@ -129,18 +129,33 @@ npm run docker:run
 
 Este servidor MCP suporta dois métodos de conexão:
 
-### 1. STDIO (Padrão)
+### 1. STDIO (padrão fora do Docker)
 
-Usado principalmente para conexões locais e integração com ferramentas como Claude Desktop.
+Usado para clientes MCP locais. Defina `MCP_TRANSPORT=stdio` explicitamente caso seu arquivo .env configure HTTP.
 
-### 2. WebSocket
+### 2. Streamable HTTP (padrão no Docker)
 
-Ideal para conexões remotas ou quando o servidor está em um contêiner Docker. Para habilitar:
+O servidor remoto usa o endpoint `/mcp` com o cabeçalho `Authorization: Bearer <MCP_AUTH_TOKEN>`. O token é obrigatório (mínimo de 32 caracteres); ele é diferente da chave da Evolution API.
 
 ```bash
-ENABLE_WEBSOCKET=true
-PORT=3000 # porta opcional, padrão é 3000
+MCP_TRANSPORT=http
+PORT=3000
+MCP_AUTH_TOKEN=<token-gerado>
 ```
+
+`GET /health` retorna o estado do processo sem expor dados ou credenciais. Configure HTTPS no proxy reverso. Por padrão, requisições com cabeçalho Origin são rejeitadas; autorize somente origens confiáveis via `MCP_ALLOWED_ORIGINS` (lista separada por vírgula), se necessário.
+
+A variável antiga `ENABLE_WEBSOCKET=true` é aceita como alias de HTTP quando `MCP_TRANSPORT` não está definido; este servidor não implementa WebSocket.
+
+### Deploy no Easypanel
+
+1. Fonte: repositório GitHub, branch desejada, diretório raiz e build Dockerfile.
+2. Defina as variáveis do arquivo .env.example no **ambiente de execução** do serviço (não são necessárias como argumentos de build).
+3. Gere um token exclusivo para o MCP, configure a chave da Evolution API e o nome exato da instância.
+4. Configure o domínio com HTTPS e a porta interna 3000.
+5. Confira `https://seu-dominio/health` e conecte um cliente compatível a `https://seu-dominio/mcp` por Streamable HTTP, com autenticação Bearer.
+
+O Docker compila o TypeScript durante a construção. Não publique credenciais no GitHub ou no URL. Restrinja a instância e os clientes autorizados: o MCP contém também ferramentas de administração e leitura de dados. Este deploy não implementa webhook de entrada, fila de mensagens ou conversas temporárias; também não garante que clientes MCP aceitem o transporte/autenticação.
 
 ## Integração com Ferramentas
 
@@ -157,6 +172,7 @@ Adicione ao seu arquivo `claude_desktop_config.json`:
         "/caminho/completo/para/mcp-evolution-api/dist/index.js"
       ],
       "env": {
+        "MCP_TRANSPORT": "stdio",
         "EVOLUTION_API_URL": "https://seu-servidor-evolution-api.com",
         "EVOLUTION_API_KEY": "sua-chave-api",
         "EVOLUTION_API_INSTANCE": "sua-instancia"
