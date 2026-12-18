@@ -15,6 +15,7 @@ const apiClient = axios.create({
   baseURL: config.evolutionApi.baseUrl,
   headers: { "Content-Type": "application/json", apikey: config.evolutionApi.apiKey },
   timeout: 30_000,
+  maxContentLength: 12 * 1024 * 1024,
   // Não siga redirecionamentos para outro host com credenciais.
   maxRedirects: 0,
 });
@@ -173,6 +174,14 @@ export class EvolutionApiService {
   }
   archiveChat(number: string, archive = true) {
     return this.request("POST", this.route("chat", "archiveChat"), { chat: jid(number), archive });
+  }
+  markChatUnread(key: MessageKey, messageTimestamp?: number) {
+    return this.request("POST", this.route("chat", "markChatUnread"), { lastMessage: { key, messageTimestamp } });
+  }
+  getMedia(key: MessageKey) {
+    return this.request<{ base64?: string; mimetype?: string; fileName?: string }>("POST", this.route("chat", "getBase64FromMediaMessage"), {
+      message: { key }, convertToMp4: false,
+    });
   }
   deleteMessageForEveryone(key: MessageKey & { participant?: string }) {
     return this.request("DELETE", this.route("chat", "deleteMessageForEveryone"), key);
