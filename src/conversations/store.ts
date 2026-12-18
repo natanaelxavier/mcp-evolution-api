@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import type { MessageKey } from "../types.js";
 
 export type Session = {
-  id: string; number: string; goal: string; startedAt: number; expiresAt: number;
+  id: string; number: string; canonicalNumber?: string; goal: string; startedAt: number; expiresAt: number;
 };
 
 type StoredMessage = {
@@ -88,7 +88,7 @@ export class ConversationStore {
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS conversations (
         id TEXT PRIMARY KEY, number TEXT UNIQUE NOT NULL, goal TEXT NOT NULL,
-        started_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        started_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, canonical_number TEXT
       );
       CREATE TABLE IF NOT EXISTS messages (
         session_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -99,6 +99,9 @@ export class ConversationStore {
       );
       CREATE INDEX IF NOT EXISTS pending_by_session ON messages(session_id, from_me, acknowledged, timestamp);
     `);
+    const sessionColumns = new Set((this.db.prepare("PRAGMA table_info(conversations)").all() as Row[]).map(column => column.name));
+    if (!sessionColumns.has("canonical_number")) this.db.exec("ALTER TABLE conversations ADD COLUMN canonical_number TEXT");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS canonical_conversation_number ON conversations(canonical_number) WHERE canonical_number IS NOT NULL");
     const columns = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as Row[]).map(column => column.name));
     if (!columns.has("status")) this.db.exec("ALTER TABLE messages ADD COLUMN status TEXT");
     if (!columns.has("sent_by_mcp")) this.db.exec("ALTER TABLE messages ADD COLUMN sent_by_mcp INTEGER NOT NULL DEFAULT 0");
@@ -114,31 +117,53 @@ export class ConversationStore {
   }
 
   private rowToSession(row: Row): Session {
-    return { id: row.id, number: row.number, goal: row.goal, startedAt: row.started_at, expiresAt: row.expires_at };
+    return { id: row.id, number: row.number, canonicalNumber: row.canonical_number ?? undefined, goal: row.goal, startedAt: row.started_at, expiresAt: row.expires_at };
   }
   active(number: string): Session {
     this.cleanup();
     const n = normalizeNumber(number);
-    const row = this.db.prepare("SELECT * FROM conversations WHERE number = ?").get(n) as Row | undefined;
-    if (!row || (this.allowedNumbers && !this.allowedNumbers.has(n))) {
+    const rows = this.db.prepare("SELECT * FROM conversations WHERE number = ? OR canonical_number = ?").all(n,n) as Row[];
+    // Canônico é só um alias verificado da sessão, não uma autorização independente.
+    const row = rows.length === 1 ? rows[0] : undefined;
+    if (!row || (this.allowedNumbers && !this.allowedNumbers.has(row.number))) {
       throw new Error("Contato sem sessão ativa. Inicie uma conversa somente após instrução explícita do proprietário.");
     }
     return this.rowToSession(row);
   }
-  start(number: string, goal: string, minutes = 30) {
+  validateStart(number: string, goal: string, minutes = 30) {
     this.cleanup();
     const n = normalizeNumber(number);
     if (this.allowedNumbers && !this.allowedNumbers.has(n)) throw new Error("Número fora da lista permitida.");
     if (!goal.trim() || goal.length > 1000) throw new Error("Descreva o objetivo autorizado em até 1000 caracteres.");
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > this.maxMinutes) throw new Error(`Duração deve estar entre 1 e ${this.maxMinutes} minutos.`);
-    const exists = this.db.prepare("SELECT * FROM conversations WHERE number = ?").get(n) as Row | undefined;
-    if (exists) throw new Error("Já existe uma sessão ativa para este contato. Não amplie nem renove automaticamente.");
+    if (this.db.prepare("SELECT 1 FROM conversations WHERE number = ? OR canonical_number = ?").get(n,n))
+      throw new Error("Já existe uma sessão ativa para este contato. Não amplie nem renove automaticamente.");
     const total = this.db.prepare("SELECT COUNT(*) AS count FROM conversations").get() as Row;
     if (Number(total.count) >= this.maxActive) throw new Error("Limite de conversas simultâneas atingido.");
+    return n;
+  }
+  // canonicalNumber só pode vir de uma consulta autenticada à Evolution para o número autorizado.
+  start(number: string, goal: string, minutes = 30, canonicalNumber?: string) {
+    const n = this.validateStart(number, goal, minutes);
+    const canonical = canonicalNumber === undefined ? undefined : normalizeNumber(canonicalNumber);
+    if (canonical && this.db.prepare("SELECT 1 FROM conversations WHERE number = ? OR canonical_number = ?").get(canonical,canonical))
+      throw new Error("Já existe uma sessão ativa para o mesmo contato canônico. Não abra sessões duplicadas.");
     const startedAt = Date.now();
-    const session = { id: randomUUID(), number: n, goal: goal.trim(), startedAt, expiresAt: startedAt + minutes * 60_000 };
-    this.db.prepare("INSERT INTO conversations VALUES (?, ?, ?, ?, ?)").run(session.id, n, session.goal, startedAt, session.expiresAt);
+    const session = { id: randomUUID(), number: n, canonicalNumber: canonical, goal: goal.trim(), startedAt, expiresAt: startedAt + minutes * 60_000 };
+    this.db.prepare("INSERT INTO conversations (id,number,goal,started_at,expires_at,canonical_number) VALUES (?, ?, ?, ?, ?, ?)").run(session.id, n, session.goal, startedAt, session.expiresAt, canonical ?? null);
     return session;
+  }
+  // Migração de sessões antigas sem alias confirmado. Nunca troca uma identidade já vinculada.
+  confirmCanonicalNumber(session: Session, canonicalNumber: string) {
+    const current = this.active(session.number);
+    if (current.id !== session.id) throw new Error("A sessão original foi encerrada.");
+    const canonical = normalizeNumber(canonicalNumber);
+    if (current.canonicalNumber && current.canonicalNumber !== canonical)
+      throw new Error("A identidade confirmada mudou. Encerre a sessão e solicite revisão do proprietário.");
+    if (this.db.prepare("SELECT 1 FROM conversations WHERE id <> ? AND (number = ? OR canonical_number = ?)").get(session.id,canonical,canonical))
+      throw new Error("O contato canônico pertence a outra sessão ativa.");
+    this.db.prepare("UPDATE conversations SET canonical_number = ? WHERE id = ?").run(canonical,session.id);
+    return {...current, canonicalNumber:canonical};
   }
   list() {
     this.cleanup();
@@ -270,7 +295,7 @@ export class ConversationStore {
     const content = messageContent(record);
     const result = this.db.prepare(`INSERT OR IGNORE INTO messages
       (session_id,id,number,from_me,key_json,kind,text,timestamp,quoted_id,media_json,acknowledged,status,sent_by_mcp)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(session.id, key.id, number, Number(key.fromMe), JSON.stringify(key),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(session.id, key.id, session.number, Number(key.fromMe), JSON.stringify(key),
         content.kind, content.text, Math.floor(timestamp), content.quotedId ?? null,
         content.media ? JSON.stringify(content.media) : null, Number(key.fromMe), str(record.status, 40) || null, Number(Boolean(expectedSessionId && key.fromMe)));
     if (expectedSessionId && key.fromMe) {

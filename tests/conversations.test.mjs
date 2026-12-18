@@ -9,9 +9,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ConversationStore } from "../dist/conversations/store.js";
+import { DatabaseSync } from "node:sqlite";
 
 const owner = "5500000000001", another = "5500000000002", outside = "5500000000003";
 const jid = number => `${number}@s.whatsapp.net`;
+const alias = "5500999000001", canonical = "550099000001", duplicateAlias = "5500999000002", rejected = "5500999000003";
+const canonicalByNumber = new Map([[alias,canonical],[duplicateAlias,canonical]]);
+
 const TOKEN = "test-mcp-token-not-real-123456789012";
 const WEBHOOK = "test-webhook-token-not-real-123456789";
 const calls = [];
@@ -32,6 +36,11 @@ const mock = http.createServer(async (req, res) => {
     currentWebhook = body.webhook;
     return res.end(JSON.stringify({enabled:true}));
   }
+  if (req.url === "/chat/whatsappNumbers/Pen") {
+    return res.end(JSON.stringify(body.numbers.map(number => ({
+      number, exists:number !== rejected, jid:jid(canonicalByNumber.get(number) ?? number)
+    }))));
+  }
   if (req.url === "/chat/updateBlockStatus/Pen") return res.end(JSON.stringify({block:"success"}));
   if (req.url === "/chat/getBase64FromMediaMessage/Pen") {
     return res.end(JSON.stringify({base64:Buffer.from("fake-img").toString("base64"),mimetype:"image/png",fileName:"test.png"}));
@@ -44,7 +53,7 @@ const mock = http.createServer(async (req, res) => {
       ? {stanzaId:quoteResponseMode === "wrong" ? "unexpected-id" : quote.key.id,participant:quote.key.remoteJid,quotedMessage:quote.message ?? {imageMessage:{caption:"foto"}}}
       : undefined;
     return res.end(JSON.stringify({
-      key:{id:`out-${generated}`,fromMe:true,remoteJid:jid(body.number || owner)},
+      key:{id:`out-${generated}`,fromMe:true,remoteJid:jid(canonicalByNumber.get(body.number) ?? body.number ?? owner)},
       message:quoteResponseMode === "nested" && context ? {extendedTextMessage:{text:body.text,contextInfo:context}} : {conversation:body.text || ""},
       ...(context && quoteResponseMode !== "nested" ? {contextInfo:context} : {}),
       messageTimestamp:Math.floor(Date.now()/1000), status:"PENDING"
@@ -397,6 +406,85 @@ test("sessões persistem, expiram e descartam os dados; allowlist opcional",()=>
   store.start(owner,"novo",1);
   assert.equal(store.history(owner).messages.length,0);
   store.close();
+});
+
+test("sessão resolve JID canônico, recebe o telefone alternativo verificado e mantém long-poll",async()=>{
+  await ok("endConversation",{number:owner});
+  await ok("endConversation",{number:another});
+  const invalid = await call("startConversation",{number:rejected,goal:"não verificado"});
+  assert.equal(invalid.isError,true);
+  assert.match(invalid.content[0].text,/não confirmou/);
+  assert.deepEqual((await ok("listActiveConversations",{})),[]);
+  const session = await ok("startConversation",{number:alias,goal:"Contato com número canônico",durationMinutes:10});
+  assert.equal(session.number,alias);
+  assert.equal(session.canonicalNumber,canonical);
+  assert.deepEqual(calls.at(-1).body,{numbers:[alias]});
+  assert.equal((await ok("checkWhatsAppNumber",{number:alias})).canonicalNumber,canonical);
+  await blocked("startConversation",{number:canonical,goal:"não duplicar"});
+  const overlap = await call("startConversation",{number:duplicateAlias,goal:"mesma pessoa"});
+  assert.equal(overlap.isError,true);
+  assert.match(overlap.content[0].text,/mesmo contato canônico/);
+  await blocked("getPendingMessages",{number:duplicateAlias});
+  const waiting = ok("waitForPendingMessages",{number:alias,timeoutSeconds:5});
+  await delay(80);
+  await post(event(canonical,"canonical-in","Resposta do número canônico"));
+  const result = await waiting;
+  assert.equal(result.status,"messages");
+  assert.equal(result.session.id,session.id);
+  assert.equal(result.messages[0].number,alias);
+  assert.equal(result.messages[0].key.remoteJid,jid(canonical));
+  assert.deepEqual((await ok("getPendingMessages",{number:canonical})).messages.map(m=>m.id),["canonical-in"]);
+  const sent = await ok("replyToMessage",{number:alias,messageId:"canonical-in",text:"Resposta citada"});
+  assert.equal(sent.quoteConfirmed,true);
+  assert.equal(calls.at(-1).body.quoted.key.remoteJid,jid(canonical));
+  assert.equal(calls.at(-1).body.number,canonical);
+  await ok("acknowledgeMessages",{number:canonical,messageIds:["canonical-in"]});
+  assert.deepEqual((await ok("getPendingMessages",{number:alias})).messages,[]);
+  await ok("endConversation",{number:canonical});
+  await blocked("getPendingMessages",{number:alias});
+  await blocked("getPendingMessages",{number:canonical});
+});
+
+test("alias canônico persiste após reinício e não amplia a allowlist",()=>{
+  const path = join(directory,"canonical.sqlite");
+  let store = new ConversationStore(path,5,2,new Set([alias]));
+  const session = store.start(alias,"teste",1,canonical);
+  assert.equal(store.active(canonical).id,session.id);
+  assert.throws(()=>store.start(canonical,"não acrescentar permissão",1),/lista permitida/);
+  store.close();
+  store = new ConversationStore(path,5,2,new Set([alias]));
+  assert.equal(store.active(canonical).id,session.id);
+  assert.equal(store.ingest(event(canonical,"alias-restart","recebido"),"Pen"),1);
+  assert.equal(store.history(alias).messages[0].number,alias);
+  assert.throws(()=>store.confirmCanonicalNumber(session,duplicateAlias),/identidade confirmada mudou/);
+  assert.equal(store.ingest(event(duplicateAlias,"other","não guardar"),"Pen"),0);
+  store.end(alias);
+  assert.throws(()=>store.active(canonical),/sem sessão/);
+  store.close();
+});
+
+test("migra sessão existente sem apagar fila; confirmação tardia vincula canônico sem conflito",()=>{
+  const path = join(directory,"old-session.sqlite");
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, number TEXT UNIQUE NOT NULL, goal TEXT NOT NULL, started_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)");
+  db.prepare("INSERT INTO conversations VALUES (?,?,?,?,?)").run("legacy-id",alias,"tarefa antiga",Date.now()-1000,Date.now()+60000);
+  db.close();
+  const store = new ConversationStore(path,5,2);
+  try {
+    const session = store.active(alias);
+    assert.equal(session.canonicalNumber,undefined);
+    store.ingest(event(alias,"before-fix","mensagem existente"),"Pen");
+    assert.equal(store.ingest(event(canonical,"old-no-match","não associar sem verificação"),"Pen"),0);
+    store.start(canonical,"outra sessão",1);
+    assert.throws(()=>store.confirmCanonicalNumber(session,canonical),/outra sessão ativa/);
+    store.end(canonical);
+    const confirmed = store.confirmCanonicalNumber(session,canonical);
+    assert.equal(confirmed.id,session.id);
+    assert.equal(confirmed.expiresAt,session.expiresAt);
+    assert.equal(store.active(canonical).canonicalNumber,canonical);
+    assert.equal(store.ingest(event(canonical,"after-fix","recebido"),"Pen"),1);
+    assert.deepEqual(store.history(alias).messages.map(m=>m.id),["before-fix","after-fix"]);
+  } finally { store.close(); }
 });
 
 test("configuração explícita do webhook: usa token distinto e não sobrescreve outro destino",async()=>{

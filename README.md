@@ -301,6 +301,12 @@ MCP_MAX_ACTIVE_CONVERSATIONS=10
 
 O webhook recebe eventos da Evolution API 2.3.7 por POST /webhooks/evolution com Authorization: Bearer MCP_WEBHOOK_TOKEN. Eventos de outra instância, grupos, status, contatos fora das sessões, replays anteriores à tarefa e mídias de visualização única são ignorados ou não expostos. Quando houver LID, exigimos que o webhook forneça o telefone alternativo verificável. O modo legacy permanece disponível explicitamente para instalações antigas, mas não limita contatos e não recebe webhooks; não o utilize para a Pen.
 
+### Identidade do contato (número canônico)
+
+Na abertura de cada sessão, o MCP consulta /chat/whatsappNumbers na Evolution API para o número informado e aceita somente uma resposta de contato existente com JID de telefone confirmado. O resultado da sessão inclui `number` (solicitado) e `canonicalNumber` (confirmado). Ambos identificam a mesma sessão e compartilham prazo, fila e permissões; o envio usa o número canônico confirmado. Isso cobre diferenças de formatação real, incluindo o nono dígito brasileiro, sem adivinhar ou remover dígitos. Não há consulta periódica à Evolution para resolver identidade.
+
+Sessões já existentes antes da atualização permanecem intactas. Use `checkWhatsAppNumber` uma vez para cada sessão antiga (com o número originalmente autorizado) para registrar o canônico quando confirmado; não altera o prazo/objetivo, não recupera mensagens que foram descartadas anteriormente e não cria nova autorização. Contatos sem confirmação válida ou com identidades conflitantes são bloqueados. A allowlist é aplicada ao número originalmente autorizado, e o alias confirmado não cria uma sessão separada. LIDs sem telefone confirmado, grupos e status continuam fora do escopo.
+
 ### Ferramentas no modo restrito
 
 - Sessões: startConversation, listActiveConversations, endConversation.
