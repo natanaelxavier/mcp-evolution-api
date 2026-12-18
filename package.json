@@ -13,7 +13,7 @@
     "dev": "ts-node --esm src/index.ts",
     "docker:build": "docker build -t mcp-evolution-api .",
     "docker:run": "docker run -p 3000:3000 --env-file .env mcp-evolution-api",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "keywords": [
     "mcp",
@@ -31,19 +31,17 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.8.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "axios": "^1.8.4",
     "dotenv": "^16.4.5",
-    "ws": "^8.16.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.17",
-    "@types/ws": "^8.5.10",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.2"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   }
 }

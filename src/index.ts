@@ -1,17 +1,19 @@
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { WebSocketServerTransport } from "@modelcontextprotocol/sdk/server/websocket.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { config } from "./config.js";
 import { EvolutionApiService } from "./services/evolutionApiService.js";
 import * as http from "http";
-import { WebSocketServer } from "ws";
-import "dotenv/config";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Inicializa o serviço da Evolution API
 const evolutionService = new EvolutionApiService();
 
-// Cria o servidor MCP
+// Cria um servidor independente por transporte/requisição.
+export function createMcpServer() {
 const server = new McpServer({
   name: config.mcp.name,
   version: config.mcp.version
@@ -20,8 +22,8 @@ const server = new McpServer({
 // ===== FERRAMENTAS PARA INFORMAÇÕES GERAIS =====
 
 // Adiciona ferramenta para verificar o status da API
-server.tool("getApiStatus",
-  {},
+server.registerTool("getApiStatus",
+  { inputSchema: {} },
   async () => {
     try {
       const apiInfo = await evolutionService.getApiInfo();
@@ -45,8 +47,8 @@ server.tool("getApiStatus",
 // ===== FERRAMENTAS PARA GESTÃO DE INSTÂNCIAS =====
 
 // Adiciona ferramenta para verificar status da instância
-server.tool("getInstanceStatus",
-  {},
+server.registerTool("getInstanceStatus",
+  { inputSchema: {} },
   async () => {
     try {
       const status = await evolutionService.getInstanceStatus();
@@ -68,11 +70,11 @@ server.tool("getInstanceStatus",
 );
 
 // Adiciona ferramenta para definir presença
-server.tool("setPresence",
-  { 
+server.registerTool("setPresence",
+  { inputSchema: {
     presence: z.enum(["available", "unavailable", "composing", "recording", "paused"])
       .describe("Status de presença para definir")
-  },
+  } },
   async ({ presence }) => {
     try {
       await evolutionService.setPresence(presence);
@@ -94,8 +96,8 @@ server.tool("setPresence",
 );
 
 // Adiciona ferramenta para logout da instância
-server.tool("logoutInstance",
-  {},
+server.registerTool("logoutInstance",
+  { inputSchema: {} },
   async () => {
     try {
       await evolutionService.logout();
@@ -117,8 +119,8 @@ server.tool("logoutInstance",
 );
 
 // Adiciona ferramenta para reiniciar a instância
-server.tool("restartInstance",
-  {},
+server.registerTool("restartInstance",
+  { inputSchema: {} },
   async () => {
     try {
       await evolutionService.restartInstance();
@@ -142,8 +144,8 @@ server.tool("restartInstance",
 // ===== FERRAMENTAS PARA MENSAGENS =====
 
 // Adiciona ferramenta para enviar mensagem de texto
-server.tool("sendTextMessage",
-  { 
+server.registerTool("sendTextMessage",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional (ex: 5511999999999)"),
     text: z.string().min(1).describe("Texto da mensagem a ser enviada"),
     options: z.object({
@@ -151,7 +153,7 @@ server.tool("sendTextMessage",
       presence: z.enum(["composing", "recording", "paused"]).optional().describe("Presença a mostrar"),
       quotedMessageId: z.string().optional().describe("ID da mensagem a ser citada")
     }).optional().describe("Opções adicionais para o envio")
-  },
+  } },
   async ({ number, text, options }) => {
     try {
       const result = await evolutionService.sendTextMessage({ number, text, options });
@@ -173,14 +175,14 @@ server.tool("sendTextMessage",
 );
 
 // Adiciona ferramenta para enviar mídia
-server.tool("sendMedia",
-  { 
+server.registerTool("sendMedia",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     url: z.string().url().describe("URL da mídia a ser enviada"),
     caption: z.string().optional().describe("Legenda para a mídia"),
     fileName: z.string().optional().describe("Nome do arquivo"),
     mediaType: z.enum(["image", "document", "video", "audio"]).describe("Tipo de mídia")
-  },
+  } },
   async ({ number, url, caption, fileName, mediaType }) => {
     try {
       const result = await evolutionService.sendMedia({
@@ -210,12 +212,12 @@ server.tool("sendMedia",
 );
 
 // Adiciona ferramenta para enviar mensagem de áudio
-server.tool("sendAudio",
-  { 
+server.registerTool("sendAudio",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     url: z.string().url().describe("URL do áudio a ser enviado"),
     ptt: z.boolean().optional().describe("Se é uma mensagem de voz (Push-to-talk)")
-  },
+  } },
   async ({ number, url, ptt }) => {
     try {
       await evolutionService.sendAudio({
@@ -243,11 +245,11 @@ server.tool("sendAudio",
 );
 
 // Adiciona ferramenta para enviar sticker
-server.tool("sendSticker",
-  { 
+server.registerTool("sendSticker",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     url: z.string().url().describe("URL do sticker a ser enviado")
-  },
+  } },
   async ({ number, url }) => {
     try {
       await evolutionService.sendSticker({
@@ -272,14 +274,14 @@ server.tool("sendSticker",
 );
 
 // Adiciona ferramenta para enviar localização
-server.tool("sendLocation",
-  { 
+server.registerTool("sendLocation",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     lat: z.number().describe("Latitude"),
     lng: z.number().describe("Longitude"),
     title: z.string().optional().describe("Título da localização"),
     address: z.string().optional().describe("Endereço da localização")
-  },
+  } },
   async ({ number, lat, lng, title, address }) => {
     try {
       await evolutionService.sendLocation({
@@ -304,13 +306,13 @@ server.tool("sendLocation",
 );
 
 // Adiciona ferramenta para enviar contato
-server.tool("sendContact",
-  { 
+server.registerTool("sendContact",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     fullName: z.string().min(1).describe("Nome completo do contato"),
     wuid: z.string().min(1).describe("ID do WhatsApp do contato"),
     phoneNumber: z.string().min(1).describe("Número de telefone do contato")
-  },
+  } },
   async ({ number, fullName, wuid, phoneNumber }) => {
     try {
       await evolutionService.sendContact({
@@ -335,13 +337,13 @@ server.tool("sendContact",
 );
 
 // Adiciona ferramenta para enviar enquete
-server.tool("sendPoll",
-  { 
+server.registerTool("sendPoll",
+  { inputSchema: {
     number: z.string().min(1).describe("Número do destinatário no formato internacional"),
     name: z.string().min(1).describe("Pergunta da enquete"),
     options: z.array(z.string()).min(2).describe("Opções de resposta"),
     multipleChoice: z.boolean().optional().describe("Permite múltiplas escolhas")
-  },
+  } },
   async ({ number, name, options, multipleChoice }) => {
     try {
       await evolutionService.sendPoll({
@@ -368,10 +370,10 @@ server.tool("sendPoll",
 // ===== FERRAMENTAS PARA GESTÃO DE CHAT =====
 
 // Adiciona ferramenta para verificar número de WhatsApp
-server.tool("checkWhatsAppNumber",
-  { 
+server.registerTool("checkWhatsAppNumber",
+  { inputSchema: {
     phone: z.string().min(1).describe("Número a ser verificado no formato internacional (ex: 5511999999999)")
-  },
+  } },
   async ({ phone }) => {
     try {
       const result = await evolutionService.checkWhatsAppNumber({ phone });
@@ -396,10 +398,10 @@ server.tool("checkWhatsAppNumber",
 );
 
 // Adiciona ferramenta para marcar mensagem como lida
-server.tool("markMessageAsRead",
-  { 
+server.registerTool("markMessageAsRead",
+  { inputSchema: {
     messageId: z.string().min(1).describe("ID da mensagem a ser marcada como lida")
-  },
+  } },
   async ({ messageId }) => {
     try {
       await evolutionService.markMessageAsRead(messageId);
@@ -421,11 +423,11 @@ server.tool("markMessageAsRead",
 );
 
 // Adiciona ferramenta para arquivar chat
-server.tool("archiveChat",
-  { 
+server.registerTool("archiveChat",
+  { inputSchema: {
     number: z.string().min(1).describe("Número no formato internacional"),
     shouldArchive: z.boolean().default(true).describe("True para arquivar, false para desarquivar")
-  },
+  } },
   async ({ number, shouldArchive }) => {
     try {
       await evolutionService.archiveChat(number);
@@ -449,10 +451,10 @@ server.tool("archiveChat",
 );
 
 // Adiciona ferramenta para excluir mensagem para todos
-server.tool("deleteMessageForEveryone",
-  { 
+server.registerTool("deleteMessageForEveryone",
+  { inputSchema: {
     messageId: z.string().min(1).describe("ID da mensagem a ser excluída")
-  },
+  } },
   async ({ messageId }) => {
     try {
       await evolutionService.deleteMessageForEveryone(messageId);
@@ -476,10 +478,10 @@ server.tool("deleteMessageForEveryone",
 // ===== FERRAMENTAS DE PERFIL =====
 
 // Adiciona ferramenta para atualizar nome do perfil
-server.tool("updateProfileName",
-  { 
+server.registerTool("updateProfileName",
+  { inputSchema: {
     name: z.string().min(1).describe("Novo nome para o perfil")
-  },
+  } },
   async ({ name }) => {
     try {
       await evolutionService.updateProfileName(name);
@@ -501,10 +503,10 @@ server.tool("updateProfileName",
 );
 
 // Adiciona ferramenta para atualizar status do perfil
-server.tool("updateProfileStatus",
-  { 
+server.registerTool("updateProfileStatus",
+  { inputSchema: {
     status: z.string().min(1).describe("Novo status para o perfil")
-  },
+  } },
   async ({ status }) => {
     try {
       await evolutionService.updateProfileStatus(status);
@@ -528,12 +530,12 @@ server.tool("updateProfileStatus",
 // ===== FERRAMENTAS DE GRUPO =====
 
 // Adiciona ferramenta para criar grupo
-server.tool("createGroup",
-  { 
+server.registerTool("createGroup",
+  { inputSchema: {
     subject: z.string().min(1).describe("Nome do grupo"),
     participants: z.array(z.string()).min(1).describe("Lista de números de participantes"),
     description: z.string().optional().describe("Descrição do grupo")
-  },
+  } },
   async ({ subject, participants, description }) => {
     try {
       const result = await evolutionService.createGroup({
@@ -559,11 +561,11 @@ server.tool("createGroup",
 );
 
 // Adiciona ferramenta para adicionar participantes ao grupo
-server.tool("addGroupParticipants",
-  { 
+server.registerTool("addGroupParticipants",
+  { inputSchema: {
     groupId: z.string().min(1).describe("ID do grupo"),
     participants: z.array(z.string()).min(1).describe("Lista de números de participantes")
-  },
+  } },
   async ({ groupId, participants }) => {
     try {
       await evolutionService.updateGroupMembers({
@@ -591,9 +593,10 @@ server.tool("addGroupParticipants",
 // ===== RECURSOS PARA CONSULTAR INFORMAÇÕES =====
 
 // Adiciona recurso para visualizar contatos
-server.resource(
+server.registerResource(
   "contacts",
-  new ResourceTemplate("contacts://list", { list: undefined }),
+  "contacts://list",
+  {},
   async (uri) => {
     try {
       const contactsData = await evolutionService.fetchContacts();
@@ -619,9 +622,10 @@ server.resource(
 );
 
 // Adiciona recurso para visualizar conversas
-server.resource(
+server.registerResource(
   "chats",
-  new ResourceTemplate("chats://list", { list: undefined }),
+  "chats://list",
+  {},
   async (uri) => {
     try {
       const chatsData = await evolutionService.fetchChats();
@@ -647,9 +651,10 @@ server.resource(
 );
 
 // Adiciona recurso para visualizar grupos
-server.resource(
+server.registerResource(
   "groups",
-  new ResourceTemplate("groups://list", { list: undefined }),
+  "groups://list",
+  {},
   async (uri) => {
     try {
       const groupsData = await evolutionService.fetchAllGroups();
@@ -675,9 +680,10 @@ server.resource(
 );
 
 // Adiciona recurso para visualizar detalhes do perfil
-server.resource(
+server.registerResource(
   "profile",
-  new ResourceTemplate("profile://info", { list: undefined }),
+  "profile://info",
+  {},
   async (uri) => {
     try {
       const profile = await evolutionService.fetchProfile();
@@ -700,9 +706,10 @@ server.resource(
 );
 
 // Adiciona recurso para visualizar configurações de privacidade
-server.resource(
+server.registerResource(
   "privacy",
-  new ResourceTemplate("privacy://settings", { list: undefined }),
+  "privacy://settings",
+  {},
   async (uri) => {
     try {
       const privacy = await evolutionService.fetchPrivacySettings();
@@ -724,50 +731,113 @@ server.resource(
   }
 );
 
-// Inicia o servidor usando stdin/stdout para comunicação
+  return server;
+}
+
+// Em STDIO, stdout é reservado ao protocolo JSON-RPC.
 export async function startServer() {
-  console.log("Iniciando servidor MCP para Evolution API via STDIO...");
-  try {
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
-    console.log("Servidor MCP STDIO iniciado com sucesso!");
-    return server;
-  } catch (error) {
-    console.error("Erro ao iniciar servidor MCP STDIO:", error);
-    throw error;
-  }
+  const server = createMcpServer();
+  await server.connect(new StdioServerTransport());
+  console.error("Servidor MCP STDIO iniciado.");
+  return server;
 }
 
-// Inicia o servidor usando WebSocket
-export async function startWebSocketServer(port: number = 3000) {
-  console.log(`Iniciando servidor MCP para Evolution API via WebSocket na porta ${port}...`);
-  try {
-    const httpServer = http.createServer();
-    const wss = new WebSocketServer({ server: httpServer });
-    
-    const transport = new WebSocketServerTransport(wss);
-    await server.connect(transport);
-    
-    httpServer.listen(port, () => {
-      console.log(`Servidor MCP WebSocket iniciado com sucesso na porta ${port}!`);
+function sendJson(res: http.ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function sha256(value: string) {
+  return createHash("sha256").update(value).digest();
+}
+
+// Transporte remoto stateless: a Evolution API mantém o estado do WhatsApp.
+export async function startHttpServer(port: number = 3000) {
+  const token = process.env.MCP_AUTH_TOKEN;
+  if (!token || token.length < 32) {
+    throw new Error("Defina MCP_AUTH_TOKEN com pelo menos 32 caracteres para usar o MCP remoto.");
+  }
+  const expected = sha256(`Bearer ${token}`);
+  const allowedOrigins = new Set(
+    (process.env.MCP_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean)
+  );
+
+  const httpServer = http.createServer(async (req, res) => {
+    if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
+      sendJson(res, 200, { status: "ok" });
+      return;
+    }
+    if (req.url !== "/mcp") {
+      sendJson(res, 404, { error: "Not found" });
+      return;
+    }
+    if (!timingSafeEqual(expected, sha256(req.headers.authorization || ""))) {
+      res.setHeader("WWW-Authenticate", "Bearer");
+      sendJson(res, 401, { error: "Unauthorized" });
+      return;
+    }
+    if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
+      sendJson(res, 403, { error: "Origin not allowed" });
+      return;
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      sendJson(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
+      return;
+    }
+
+    const server = createMcpServer();
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true
     });
-    
-    return { server, httpServer, wss };
-  } catch (error) {
-    console.error("Erro ao iniciar servidor MCP WebSocket:", error);
-    throw error;
+    res.once("close", () => {
+      void server.close().catch(() => {});
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res);
+    } catch {
+      console.error("Falha ao processar a requisição MCP.");
+      if (!res.headersSent) {
+        sendJson(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
+      } else {
+        res.end();
+      }
+    }
+  });
+  await new Promise<void>((resolveListen, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(port, "0.0.0.0", () => {
+      httpServer.removeListener("error", reject);
+      resolveListen();
+    });
+  });
+  console.error(`Servidor MCP HTTP iniciado na porta ${typeof httpServer.address() === "object" ? (httpServer.address() as import("node:net").AddressInfo).port : port}, endpoint /mcp.`);
+  return httpServer;
+}
+
+export async function main() {
+  const transport = process.env.MCP_TRANSPORT || (process.env.ENABLE_WEBSOCKET === "true" ? "http" : "stdio");
+  if (transport === "http") {
+    const port = Number(process.env.PORT || 3000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("PORT deve ser um número inteiro de 1 a 65535.");
+    }
+    if (!process.env.MCP_TRANSPORT && process.env.ENABLE_WEBSOCKET === "true") {
+      console.error("ENABLE_WEBSOCKET está obsoleto; usando Streamable HTTP (/mcp).");
+    }
+    await startHttpServer(port);
+  } else if (transport === "stdio") {
+    await startServer();
+  } else {
+    throw new Error("MCP_TRANSPORT deve ser http ou stdio.");
   }
 }
 
-// Se este arquivo for executado diretamente, inicia o servidor
-if (import.meta.url === `file://${process.argv[1]}`) {
-  // Verifica se o WebSocket está habilitado
-  const enableWebSocket = process.env.ENABLE_WEBSOCKET === 'true';
-  const port = process.env.PORT ? parseInt(process.env.PORT) : 3000;
-  
-  startServer().catch(console.error);
-  
-  if (enableWebSocket) {
-    startWebSocketServer(port).catch(console.error);
-  }
-} 
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  main().catch(error => {
+    console.error((error as Error).message);
+    process.exitCode = 1;
+  });
+}

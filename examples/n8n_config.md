@@ -45,23 +45,11 @@ EVOLUTION_API_KEY=sua-chave-api
 EVOLUTION_API_INSTANCE=sua-instancia
 ```
 
-## Configuração via WebSocket
+## Configuração via Streamable HTTP
 
-Se você estiver enfrentando problemas com o método STDIO, especialmente em ambientes Docker, você pode usar o WebSocket:
+Para usar n8n com o serviço remoto, inicie o servidor com `MCP_TRANSPORT=http`, `PORT=3000` e um `MCP_AUTH_TOKEN` exclusivo com pelo menos 32 caracteres.
 
-1. Primeiro, inicie o servidor MCP com suporte a WebSocket:
-```bash
-cd /caminho/para/mcp-evolution-api
-export ENABLE_WEBSOCKET=true
-export PORT=3000
-npm start
-```
-
-2. No n8n, adicione um nó "MCP Client (SSE)".
-3. Configure a URL como:
-```
-ws://seu-servidor:3000
-```
+Em um cliente com suporte a Streamable HTTP, use `https://seu-dominio/mcp` e o cabeçalho `Authorization: Bearer <MCP_AUTH_TOKEN>`. Não use uma URL WebSocket nem selecione SSE legado para esse endpoint.
 
 ## Solução de problemas
 
@@ -72,13 +60,13 @@ Se você encontrar o erro "Connection closed", verifique:
 1. O servidor MCP está em execução?
 2. Você configurou corretamente o caminho no n8n?
 3. As variáveis de ambiente estão corretas?
-4. Tente o método WebSocket se o STDIO falhar
+4. Use Streamable HTTP se o cliente suportar esse transporte
 
 ### Problemas com Docker
 
 Se estiver executando o n8n em Docker, certifique-se de:
 
-1. Usar o método WebSocket em vez de STDIO
+1. Usar Streamable HTTP em vez de STDIO para a comunicação remota
 2. Configurar as redes Docker para que o contêiner n8n possa acessar o servidor MCP
 
 ### Testando a conexão

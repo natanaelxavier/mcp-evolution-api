@@ -57,7 +57,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<ApiInfo>("/");
       return response.data;
     } catch (error) {
-      console.error("Erro ao obter informações da API:", error);
+      console.error("Erro ao obter informações da API:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -70,7 +70,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<InstanceStatus>(`/instance/connectionState/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao verificar status da instância:", error);
+      console.error("Erro ao verificar status da instância:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -84,7 +84,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao criar instância:", error);
+      console.error("Erro ao criar instância:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -95,7 +95,7 @@ export class EvolutionApiService {
       const response = await apiClient.delete(`/instance/delete/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao excluir instância:", error);
+      console.error("Erro ao excluir instância:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -106,7 +106,7 @@ export class EvolutionApiService {
       const response = await apiClient.put(`/instance/restart/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao reiniciar instância:", error);
+      console.error("Erro ao reiniciar instância:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -119,7 +119,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao definir presença:", error);
+      console.error("Erro ao definir presença:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -130,7 +130,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/instance/logout/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao desconectar instância:", error);
+      console.error("Erro ao desconectar instância:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -143,7 +143,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/webhook/set/${this.instanceId}`, webhook);
       return response.data;
     } catch (error) {
-      console.error("Erro ao configurar webhook:", error);
+      console.error("Erro ao configurar webhook:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -154,7 +154,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/webhook/find/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar webhook:", error);
+      console.error("Erro ao buscar webhook:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -167,7 +167,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/settings/set/${this.instanceId}`, settings);
       return response.data;
     } catch (error) {
-      console.error("Erro ao definir configurações:", error);
+      console.error("Erro ao definir configurações:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -178,7 +178,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/settings/find/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar configurações:", error);
+      console.error("Erro ao buscar configurações:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -195,7 +195,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar mensagem de texto:", error);
+      console.error("Erro ao enviar mensagem de texto:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -206,7 +206,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/template/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar template:", error);
+      console.error("Erro ao enviar template:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -217,7 +217,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/status/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar status:", error);
+      console.error("Erro ao enviar status:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -228,7 +228,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/media/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar mídia:", error);
+      console.error("Erro ao enviar mídia:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -239,7 +239,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/audio/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar áudio:", error);
+      console.error("Erro ao enviar áudio:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -250,7 +250,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/sticker/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar sticker:", error);
+      console.error("Erro ao enviar sticker:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -261,7 +261,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/location/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar localização:", error);
+      console.error("Erro ao enviar localização:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -272,7 +272,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/contact/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar contato:", error);
+      console.error("Erro ao enviar contato:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -283,7 +283,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/reaction/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar reação:", error);
+      console.error("Erro ao enviar reação:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -294,7 +294,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/poll/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar enquete:", error);
+      console.error("Erro ao enviar enquete:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -305,7 +305,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/message/list/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar lista:", error);
+      console.error("Erro ao enviar lista:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -320,7 +320,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao verificar número de WhatsApp:", error);
+      console.error("Erro ao verificar número de WhatsApp:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -333,7 +333,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao marcar mensagem como lida:", error);
+      console.error("Erro ao marcar mensagem como lida:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -347,7 +347,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao arquivar chat:", error);
+      console.error("Erro ao arquivar chat:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -358,7 +358,7 @@ export class EvolutionApiService {
       const response = await apiClient.delete(`/chat/deleteMessageForEveryone/${this.instanceId}/${messageId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao excluir mensagem para todos:", error);
+      console.error("Erro ao excluir mensagem para todos:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -372,7 +372,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao definir presença no chat:", error);
+      console.error("Erro ao definir presença no chat:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -385,7 +385,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar foto de perfil:", error);
+      console.error("Erro ao buscar foto de perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -396,7 +396,7 @@ export class EvolutionApiService {
       const response = await apiClient.post<{ data: Contact[] }>(`/chat/contacts/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar contatos:", error);
+      console.error("Erro ao buscar contatos:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -410,7 +410,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar mensagens:", error);
+      console.error("Erro ao buscar mensagens:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -421,7 +421,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/chat/findStatusMessages/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar mensagens de status:", error);
+      console.error("Erro ao buscar mensagens de status:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -435,7 +435,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar mensagem:", error);
+      console.error("Erro ao atualizar mensagem:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -446,7 +446,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<{ data: Chat[] }>(`/chat/findChats/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar conversas:", error);
+      console.error("Erro ao buscar conversas:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -459,7 +459,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/profile/fetchBusinessProfile/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar perfil de negócios:", error);
+      console.error("Erro ao buscar perfil de negócios:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -470,7 +470,7 @@ export class EvolutionApiService {
       const response = await apiClient.post<ProfileInfo>(`/profile/fetchProfile/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar perfil:", error);
+      console.error("Erro ao buscar perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -483,7 +483,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar nome do perfil:", error);
+      console.error("Erro ao atualizar nome do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -496,7 +496,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar status do perfil:", error);
+      console.error("Erro ao atualizar status do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -509,7 +509,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar foto do perfil:", error);
+      console.error("Erro ao atualizar foto do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -520,7 +520,7 @@ export class EvolutionApiService {
       const response = await apiClient.delete(`/profile/removeProfilePicture/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao remover foto do perfil:", error);
+      console.error("Erro ao remover foto do perfil:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -531,7 +531,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<PrivacySettings>(`/profile/fetchPrivacySettings/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar configurações de privacidade:", error);
+      console.error("Erro ao buscar configurações de privacidade:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -542,7 +542,7 @@ export class EvolutionApiService {
       const response = await apiClient.put(`/profile/updatePrivacySettings/${this.instanceId}`, settings);
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar configurações de privacidade:", error);
+      console.error("Erro ao atualizar configurações de privacidade:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -555,7 +555,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/group/create/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao criar grupo:", error);
+      console.error("Erro ao criar grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -569,7 +569,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar foto do grupo:", error);
+      console.error("Erro ao atualizar foto do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -583,7 +583,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar assunto do grupo:", error);
+      console.error("Erro ao atualizar assunto do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -597,7 +597,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar descrição do grupo:", error);
+      console.error("Erro ao atualizar descrição do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -608,7 +608,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/group/fetchInviteCode/${this.instanceId}/${groupId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar código de convite:", error);
+      console.error("Erro ao buscar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -619,7 +619,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/group/acceptInviteCode/${this.instanceId}/${code}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao aceitar código de convite:", error);
+      console.error("Erro ao aceitar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -630,7 +630,7 @@ export class EvolutionApiService {
       const response = await apiClient.put(`/group/revokeInviteCode/${this.instanceId}/${groupId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao revogar código de convite:", error);
+      console.error("Erro ao revogar código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -644,7 +644,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao enviar convite de grupo:", error);
+      console.error("Erro ao enviar convite de grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -655,7 +655,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/group/findGroupByInviteCode/${this.instanceId}/${code}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar grupo por código de convite:", error);
+      console.error("Erro ao buscar grupo por código de convite:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -666,7 +666,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<GroupInfo>(`/group/findGroupByJid/${this.instanceId}/${groupId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar grupo por JID:", error);
+      console.error("Erro ao buscar grupo por JID:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -677,7 +677,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<{ data: GroupInfo[] }>(`/group/fetchAllGroups/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar todos os grupos:", error);
+      console.error("Erro ao buscar todos os grupos:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -688,7 +688,7 @@ export class EvolutionApiService {
       const response = await apiClient.get(`/group/findGroupMembers/${this.instanceId}/${groupId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar membros do grupo:", error);
+      console.error("Erro ao buscar membros do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -699,7 +699,7 @@ export class EvolutionApiService {
       const response = await apiClient.put(`/group/updateGroupMembers/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar membros do grupo:", error);
+      console.error("Erro ao atualizar membros do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -710,7 +710,7 @@ export class EvolutionApiService {
       const response = await apiClient.put(`/group/updateGroupSetting/${this.instanceId}`, data);
       return response.data;
     } catch (error) {
-      console.error("Erro ao atualizar configuração do grupo:", error);
+      console.error("Erro ao atualizar configuração do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -724,7 +724,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao alternar mensagens efêmeras:", error);
+      console.error("Erro ao alternar mensagens efêmeras:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -735,7 +735,7 @@ export class EvolutionApiService {
       const response = await apiClient.delete(`/group/leaveGroup/${this.instanceId}/${groupId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao sair do grupo:", error);
+      console.error("Erro ao sair do grupo:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -748,7 +748,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/typebot/set/${this.instanceId}`, config);
       return response.data;
     } catch (error) {
-      console.error("Erro ao configurar Typebot:", error);
+      console.error("Erro ao configurar Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -761,7 +761,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao iniciar Typebot:", error);
+      console.error("Erro ao iniciar Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -772,7 +772,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<TypebotConfig>(`/typebot/find/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar configuração do Typebot:", error);
+      console.error("Erro ao buscar configuração do Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -785,7 +785,7 @@ export class EvolutionApiService {
       });
       return response.data;
     } catch (error) {
-      console.error("Erro ao alterar status do Typebot:", error);
+      console.error("Erro ao alterar status do Typebot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -798,7 +798,7 @@ export class EvolutionApiService {
       const response = await apiClient.post(`/chatwoot/set/${this.instanceId}`, config);
       return response.data;
     } catch (error) {
-      console.error("Erro ao configurar Chatwoot:", error);
+      console.error("Erro ao configurar Chatwoot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
@@ -809,7 +809,7 @@ export class EvolutionApiService {
       const response = await apiClient.get<ChatwootConfig>(`/chatwoot/find/${this.instanceId}`);
       return response.data;
     } catch (error) {
-      console.error("Erro ao buscar configuração do Chatwoot:", error);
+      console.error("Erro ao buscar configuração do Chatwoot:", error instanceof Error ? error.message : "Erro desconhecido");
       throw error;
     }
   }
