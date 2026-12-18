@@ -16,6 +16,7 @@ const WEBHOOK = "test-webhook-token-not-real-123456789";
 const calls = [];
 let currentWebhook = null;
 let generated = 0;
+let quoteResponseMode = "flat";
 
 const mock = http.createServer(async (req, res) => {
   const chunks = [];
@@ -30,14 +31,22 @@ const mock = http.createServer(async (req, res) => {
     currentWebhook = body.webhook;
     return res.end(JSON.stringify({enabled:true}));
   }
+  if (req.url === "/chat/updateBlockStatus/Pen") return res.end(JSON.stringify({block:"success"}));
   if (req.url === "/chat/getBase64FromMediaMessage/Pen") {
     return res.end(JSON.stringify({base64:Buffer.from("fake-img").toString("base64"),mimetype:"image/png",fileName:"test.png"}));
   }
   if (req.url?.startsWith("/message/send")) {
     generated++;
+    // A resposta da Evolution 2.3.7 move contextInfo para fora de extendedTextMessage.
+    const quote = body.quoted;
+    const context = quote && quote.key.remoteJid && typeof quote.key.fromMe === "boolean" && quoteResponseMode !== "missing"
+      ? {stanzaId:quoteResponseMode === "wrong" ? "unexpected-id" : quote.key.id,participant:quote.key.remoteJid,quotedMessage:quote.message ?? {imageMessage:{caption:"foto"}}}
+      : undefined;
     return res.end(JSON.stringify({
       key:{id:`out-${generated}`,fromMe:true,remoteJid:jid(body.number || owner)},
-      message:{conversation:body.text || ""}, messageTimestamp:Math.floor(Date.now()/1000), status:"PENDING"
+      message:quoteResponseMode === "nested" && context ? {extendedTextMessage:{text:body.text,contextInfo:context}} : {conversation:body.text || ""},
+      ...(context && quoteResponseMode !== "nested" ? {contextInfo:context} : {}),
+      messageTimestamp:Math.floor(Date.now()/1000), status:"PENDING"
     }));
   }
   res.end(JSON.stringify({accepted:true}));
@@ -91,7 +100,7 @@ async function post(payload,token=WEBHOOK) {
 test("modo restrito não expõe recursos amplos, grupos ou administração; bloqueia envio sem sessão",async()=>{
   const list = await client.listTools();
   const names = list.tools.map(t=>t.name);
-  for (const name of ["startConversation","getPendingMessages","replyToMessage","sendReaction","getMessageMedia"]) assert.ok(names.includes(name));
+  for (const name of ["startConversation","getPendingMessages","replyToMessage","sendReaction","getMessageMedia","blockContact","unblockContact"]) assert.ok(names.includes(name));
   for (const name of ["logoutInstance","restartInstance","createGroup","setPresence","updateProfileName"]) assert.ok(!names.includes(name));
   assert.equal((await client.listResources().catch(()=>({resources:[]}))).resources.length,0);
   await blocked("sendTextMessage",{number:owner,text:"Oi"});
@@ -105,6 +114,8 @@ test("modo restrito não expõe recursos amplos, grupos ou administração; bloq
     ["sendList",{number:owner,title:"Lista",description:"Teste",buttonText:"Abrir",sections:[{title:"A",rows:[{id:"a",title:"A"}]}]}],
     ["sendPresence",{number:owner,presence:"composing"}],
     ["archiveChat",{number:owner}],
+    ["blockContact",{number:owner,ownerAuthorized:true}],
+    ["unblockContact",{number:owner,ownerAuthorized:true}],
     ["getContactProfile",{number:owner}],
     ["checkWhatsAppNumber",{number:owner}],
     ["replyToMessage",{number:owner,messageId:"x",text:"x"}],
@@ -145,10 +156,13 @@ test("somente contatos/tarefa autorizados; limites e deduplicação",async()=>{
 test("ações WhatsApp são direcionadas ao contato ativo e mensagens conhecidas",async()=>{
   const reply = await ok("replyToMessage",{number:owner,messageId:"in-1",text:"Obrigado! 🙌"});
   assert.equal(reply.accepted,true);
+  assert.equal(reply.quoteConfirmed,true);
+  assert.equal(reply.requestedQuotedMessageId,"in-1");
+  assert.equal((await ok("getConversationHistory",{number:owner})).messages.find(m=>m.id===reply.messageId).quotedId,"in-1");
   assert.equal(reply.status,"PENDING");
   const sent = calls.at(-1);
   assert.equal(sent.url,"/message/sendText/Pen");
-  assert.deepEqual(sent.body,{number:owner,text:"Obrigado! 🙌",quoted:{key:{id:"in-1"},message:{conversation:"Olá! 😊"}}});
+  assert.deepEqual(sent.body,{number:owner,text:"Obrigado! 🙌",quoted:{key:{id:"in-1",remoteJid:jid(owner),fromMe:false},message:{conversation:"Olá! 😊"}}});
   assert.equal((await ok("getMessageStatus",{number:owner,messageId:reply.messageId})).status,"PENDING");
   await post({event:"messages.update",instance:"Pen",data:{keyId:reply.messageId,remoteJid:jid(owner),fromMe:true,status:"READ"}});
   assert.equal((await ok("getMessageStatus",{number:owner,messageId:reply.messageId})).status,"READ");
@@ -189,6 +203,47 @@ test("ações WhatsApp são direcionadas ao contato ativo e mensagens conhecidas
   assert.equal((await ok("getPendingMessages",{number:owner})).messages.find(m=>m.id==="in-1").kind,"deleted");
 });
 
+test("citação preserva identidade de remetente e informa falha sem reenvio", async()=>{
+  // O id de LID foi capturado de mensagem autorizada, não inventado pelo agente.
+  const lid = await ok("replyToMessage",{number:owner,messageId:"in-lid",text:"Citando LID"});
+  assert.equal(lid.quoteConfirmed,true);
+  assert.deepEqual(calls.at(-1).body.quoted.key,{id:"in-lid",remoteJid:"12345@lid",fromMe:false});
+  const own = await ok("sendTextMessage",{number:owner,text:"mensagem própria"});
+  quoteResponseMode = "nested";
+  try {
+    const selfQuote = await ok("sendTextMessage",{number:owner,text:"Citar a própria",options:{quotedMessageId:own.messageId,delay:0}});
+    assert.equal(selfQuote.quoteConfirmed,true);
+    assert.deepEqual(calls.at(-1).body.quoted.key,{id:own.messageId,remoteJid:jid(owner),fromMe:true});
+    assert.equal((await ok("getConversationHistory",{number:owner})).messages.find(m=>m.id===selfQuote.messageId).quotedId,own.messageId);
+    for(const mode of ["missing","wrong"]) {
+      quoteResponseMode = mode;
+      const before = calls.length;
+      const result = await ok("replyToMessage",{number:owner,messageId:"in-lid",text:"Teste sem confirmação"});
+      assert.equal(result.accepted,true);
+      assert.equal(result.quoteConfirmed,false);
+      assert.match(result.warning,/não confirmou a citação/);
+      assert.equal(calls.length,before+1);
+    }
+  } finally {
+    quoteResponseMode = "flat";
+  }
+  await blocked("replyToMessage",{number:owner,messageId:"in-1",text:"Mensagem excluída"});
+});
+
+test("bloqueio/desbloqueio exige sessão e declaração explícita de autorização",async()=>{
+  for(const name of ["blockContact","unblockContact"]) {
+    await blocked(name,{number:outside,ownerAuthorized:true});
+    await blocked(name,{number:owner});
+    await blocked(name,{number:owner,ownerAuthorized:false});
+    const status = name === "blockContact" ? "block" : "unblock";
+    const result = await ok(name,{number:owner,ownerAuthorized:true});
+    assert.equal(result.confirmed,true);
+    assert.equal(result.requestedStatus,status);
+    assert.equal(calls.at(-1).url,"/chat/updateBlockStatus/Pen");
+    assert.deepEqual(calls.at(-1).body,{number:owner,status});
+  }
+});
+
 test("mídias normais apenas de sessão e sem base64 persistido; não lê visualização única",async()=>{
   await post(event(owner,"img","",{message:{imageMessage:{mimetype:"image/png",caption:"foto",base64:"secret-image",fileLength:5}}}));
   await post(event(owner,"once","",{message:{viewOnceMessage:{message:{imageMessage:{caption:"privado"}}}}}));
@@ -199,6 +254,10 @@ test("mídias normais apenas de sessão e sem base64 persistido; não lê visual
   assert.equal(result.content[1].type,"image");
   assert.deepEqual(calls.at(-1).body,{message:{key:{id:"img",remoteJid:jid(owner),fromMe:false}},convertToMp4:false});
   await blocked("getMessageMedia",{number:owner,messageId:"once"});
+  await blocked("replyToMessage",{number:owner,messageId:"once",text:"não citar"});
+  const reply = await ok("replyToMessage",{number:owner,messageId:"img",text:"Foto recebida"});
+  assert.equal(reply.quoteConfirmed,true);
+  assert.deepEqual(calls.at(-1).body.quoted,{key:{id:"img",remoteJid:jid(owner),fromMe:false}});
   await blocked("getMessageMedia",{number:another,messageId:"img"});
 });
 

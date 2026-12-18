@@ -51,7 +51,8 @@ function messageContent(raw: Row) {
   const kind = candidates[0] || str(raw.messageType, 100) || "unknown";
   const item = obj(content[kind]);
   const text = str(content.conversation ?? item?.text ?? item?.caption ?? item?.name ?? item?.displayName);
-  const context = obj(item?.contextInfo);
+  // Evolution 2.3.7 normaliza extendedTextMessage para conversation e move contextInfo para o nível superior.
+  const context = obj(raw.contextInfo) ?? obj(item?.contextInfo);
   const fileLength = typeof item?.fileLength === "number" ? item.fileLength : undefined;
   const media = ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage", "ptvMessage"].includes(kind)
     ? { mimeType: str(item?.mimetype, 100) || undefined, fileName: str(item?.fileName, 250) || undefined, size: fileLength }

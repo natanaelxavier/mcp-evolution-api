@@ -27,8 +27,10 @@ function messageOptions(options?: MessageOptions) {
     mentioned: options?.mentionedList,
     ...(options?.quotedMessageId ? {
       quoted: {
-        key: { id: options.quotedMessageId },
-        ...(options.quotedText !== undefined ? { message: { conversation: options.quotedText } } : {})
+        key: options.quotedKey ?? { id: options.quotedMessageId },
+        // Um ID isolado requer que a Evolution busque a mensagem original.
+        // Baileys precisa da chave completa quando o conteúdo é enviado inline.
+        ...(options.quotedKey && options.quotedText !== undefined ? { message: { conversation: options.quotedText } } : {})
       }
     } : {})
   };
@@ -174,6 +176,9 @@ export class EvolutionApiService {
   }
   archiveChat(number: string, archive = true) {
     return this.request("POST", this.route("chat", "archiveChat"), { chat: jid(number), archive });
+  }
+  updateBlockStatus(number: string, status: "block" | "unblock") {
+    return this.request<{ block?: string }>("POST", this.route("chat", "updateBlockStatus"), { number, status });
   }
   markChatUnread(key: MessageKey, messageTimestamp?: number) {
     return this.request("POST", this.route("chat", "markChatUnread"), { lastMessage: { key, messageTimestamp } });

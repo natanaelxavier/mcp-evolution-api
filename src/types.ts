@@ -28,6 +28,7 @@ export interface MessageOptions {
   linkPreview?: boolean;
   quotedText?: string;
   quotedMessageId?: string;
+  quotedKey?: MessageKey;
   mentionedList?: string[];
 }
 
@@ -39,10 +40,17 @@ export interface SendTextMessageResponse {
   };
   message: {
     conversation?: string;
-    extendedTextMessage?: { text?: string };
+    extendedTextMessage?: { text?: string; contextInfo?: QuoteContext };
   };
+  contextInfo?: QuoteContext;
   messageTimestamp: number | string;
   status: string;
+}
+
+export interface QuoteContext {
+  stanzaId?: string;
+  participant?: string;
+  quotedMessage?: Record<string, unknown>;
 }
 
 // Verificação de números
@@ -295,6 +303,7 @@ export interface MessageKey {
   id: string;
   remoteJid: string;
   fromMe: boolean;
+  participant?: string;
 }
 
 // Webhook
